@@ -75,6 +75,8 @@ jobs:
       # Schema integration tests create and drop an isolated database on this service.
       - name: Test
         run: dotnet test ExamMaker.slnx -c Release --no-build
+      - name: Deploy script rollback test
+        run: bash ../infra/deploy/deploy-on-ec2.test.sh
 
   frontend:
     name: Frontend (Next.js)

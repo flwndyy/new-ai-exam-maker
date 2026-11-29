@@ -104,13 +104,20 @@ check_services_healthy() {
 # 2. Switch symlink atomically and restart systemd services
 echo "==> Switching symlink '${CURRENT_LINK}' -> '${RELEASE_DIR}' and restarting systemd services..."
 ln -sfn "$RELEASE_DIR" "$CURRENT_LINK"
-systemctl restart exammaker-api exammaker-worker
+# Capture the restart result instead of letting `set -e` exit here: the symlink already points to
+# the new release, so a failed restart must go through the same rollback path as a failed health check.
+RESTART_RC=0
+systemctl restart exammaker-api exammaker-worker || RESTART_RC=$?
 
 # 3. Verify health and auto-rollback on failure
-if check_services_healthy; then
+if [ "$RESTART_RC" -eq 0 ] && check_services_healthy; then
   echo "==> [HEALTHY] exammaker-api (/health) and exammaker-worker are active."
 else
-  echo "ERROR: Health check failed after restarting services for release '${RELEASE_ID}'." >&2
+  if [ "$RESTART_RC" -ne 0 ]; then
+    echo "ERROR: systemctl restart failed (exit=${RESTART_RC}) for release '${RELEASE_ID}'." >&2
+  else
+    echo "ERROR: Health check failed after restarting services for release '${RELEASE_ID}'." >&2
+  fi
   systemctl status exammaker-api --no-pager -l >&2 || true
   systemctl status exammaker-worker --no-pager -l >&2 || true
 
