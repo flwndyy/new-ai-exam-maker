@@ -1,0 +1,78 @@
+# Nginx template for app.<domain> (no CloudFront: browsers reach this host directly).
+# - Serves the Next.js static export from /var/www/exammaker-frontend/current
+#   (symlink managed by infra/deploy/deploy-frontend-on-ec2.sh).
+# - Proxies /api/* to the .NET API on 127.0.0.1:5000 without stripping the prefix.
+# Security Group: 80 and 443 open to the internet, no SSH ingress.
+# Replace app.example.invalid with the real hostname on the EC2 host only.
+
+upstream exammaker_api {
+    server 127.0.0.1:5000;
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name app.example.invalid;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name app.example.invalid;
+
+    ssl_certificate /etc/letsencrypt/live/app.example.invalid/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/app.example.invalid/privkey.pem;
+
+    # Headers CloudFront used to add (docs/b2-auth-frontend.md). The page CSP itself
+    # is a <meta> tag injected at build time; frame-ancestors only works as a header.
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Content-Security-Policy "frame-ancestors 'none'" always;
+
+    root /var/www/exammaker-frontend/current;
+
+    location /api/ {
+        proxy_pass http://exammaker_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        # Overwrite (not append) so clients cannot inject their own X-Forwarded-For.
+        # Kestrel trusts only the loopback proxy with ForwardLimit = 1.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # API responses are private; never cache them.
+        add_header Cache-Control "no-store" always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+
+    # Fingerprinted build assets: safe to cache for a year.
+    location ^~ /_next/static/ {
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        try_files $uri =404;
+    }
+
+    # HTML and other files: short cache so a new release shows up quickly.
+    # trailingSlash: true means /exams/view/?id=... maps to exams/view/index.html.
+    location / {
+        add_header Cache-Control "public, max-age=60" always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Content-Security-Policy "frame-ancestors 'none'" always;
+        try_files $uri $uri/index.html $uri/ =404;
+    }
+}
