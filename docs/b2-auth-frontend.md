@@ -94,7 +94,7 @@ form-action 'self' <cognito-origin>
 
 (Thực tế nằm trên một dòng, các directive ngăn bằng `; `.) `style-src 'unsafe-inline'` cần cho style inline của Next và KaTeX. `next dev` không chạy script này nên không có CSP; muốn kiểm CSP phải build rồi phục vụ thư mục `out/`.
 
-Meta CSP không hỗ trợ `frame-ancestors`, nên O5 cần thêm CloudFront Response Headers Policy trên behavior `/*`:
+Meta CSP không hỗ trợ `frame-ancestors`, nên Nginx trên EC2 thêm các header sau cho trang HTML (từ 27/11/2026 không dùng CloudFront; xem `infra/nginx/exammaker.conf.example`):
 
 | Header | Giá trị đề xuất |
 |---|---|
@@ -133,4 +133,4 @@ Người phụ trách chạy với User Pool/App Client thật và một user n�
 | 10 | DevTools > Application: `localStorage` không chứa token; `sessionStorage` chỉ có `exammaker.auth.refresh` (và `exammaker.auth.pending` thoáng qua khi đang đăng nhập) | |
 | 11 | Sau khi đăng nhập xong, thanh địa chỉ và lịch sử không còn `?code=...&state=...`; ở trang đăng nhập Cognito bấm Back → không kẹt ở "Đang chuyển tới trang đăng nhập…" hay "Đang tải…" | |
 
-Smoke test chạy với bản build local hoặc domain thật; kiểm tra E2E qua CloudFront chỉ làm được sau O5. Chỉ tick B2 trong `docs/tasks.md` sau khi PR được merge và CI xanh.
+Smoke test chạy với bản build local hoặc domain thật; kiểm tra E2E trên domain thật cần Nginx + chứng chỉ của O4 và bản deploy O7. Chỉ tick B2 trong `docs/tasks.md` sau khi PR được merge và CI xanh.

@@ -1,6 +1,6 @@
 # AI Exam Maker — Project Context
 
-> **Phiên bản 0.26** — làm rõ state machine, phân quyền, API, dữ liệu và xác thực CI/CD (xem "Lịch sử thay đổi" cuối file). File này là ngữ cảnh chung của dự án (cho cả team và các AI coding agent). Khi đổi quyết định kiến trúc/nghiệp vụ, **sửa file này trước rồi mới code**.
+> **Phiên bản 0.27** — làm rõ state machine, phân quyền, API, dữ liệu và xác thực CI/CD (xem "Lịch sử thay đổi" cuối file). File này là ngữ cảnh chung của dự án (cho cả team và các AI coding agent). Khi đổi quyết định kiến trúc/nghiệp vụ, **sửa file này trước rồi mới code**.
 > Mục đánh dấu **[GIẢ ĐỊNH]** là chỗ đang tạm chốt, cần team xác nhận (xem mục 14). Các quyết định đã chốt nằm ở cuối mục 14.
 
 ---
@@ -315,14 +315,15 @@ Công thức Toán/Lý/Hóa dùng LaTeX/KaTeX. **Cách xuất MVP**: trang xem t
 
 ```mermaid
 flowchart LR
-  U[Người dùng] --> CF[CloudFront + ACM]
-  CF -->|"/* tĩnh (cache)"| S3W[(S3: Next.js static)]
-  CF -->|"/api/* (không cache) HTTPS"| NG
+  U[Người dùng] -->|"HTTPS app.domain"| NG
   U -.đăng nhập PKCE.-> COG[Cognito]
   subgraph EC2[EC2 + Elastic IP]
-    NG[Nginx :443] --> API[.NET 10 API]
+    NG[Nginx :443<br/>Let's Encrypt] -->|"/* tĩnh"| FE[(Next.js static<br/>/var/www/exammaker-frontend)]
+    NG -->|"/api/*"| API[.NET 10 API]
     WK[.NET Worker]
   end
+  GH[GitHub Actions OIDC] -->|release tarball| S3R[(S3: release)]
+  S3R -.SSM Run Command.-> EC2
   API --> RDS[(RDS PostgreSQL<br/>Single-AZ, private)]
   WK --> RDS
   API -->|gửi job| SQS[SQS + DLQ]
@@ -336,41 +337,36 @@ flowchart LR
 
 | Dịch vụ                                                   | Vai trò                                                                                            |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| CloudFront + S3 + ACM                                     | Host frontend (Next.js **static export**); HTTPS cho domain; cổng vào cho `/api/*` → EC2           |
 | Cognito                                                   | User Pool, 3 group; phát JWT; self sign-up **tắt**                                                 |
-| EC2 (`t4g.small`, ARM64) + EBS 30 GB + Elastic IP         | Nginx + .NET 10 API + Worker (BackgroundService đọc SQS) cùng máy                                  |
+| EC2 (`t4g.small`, ARM64) + EBS 30 GB + Elastic IP         | Nginx (TLS Let's Encrypt, phục vụ frontend tĩnh, proxy `/api/*`) + .NET 10 API + Worker (BackgroundService đọc SQS) cùng máy |
 | RDS PostgreSQL (`db.t4g.micro`, Single-AZ)                | Dữ liệu nghiệp vụ; private subnet, chỉ SG của EC2 truy cập                                         |
 | SQS (+ DLQ)                                               | Hàng đợi job AI                                                                                    |
-| S3                                                        | Bucket frontend (qua OAC); bucket tài liệu/file xuất (sau MVP), private + presigned URL            |
+| S3                                                        | Bucket private chứa release frontend/backend cho CI/CD (không phục vụ web trực tiếp); bucket tài liệu/file xuất (sau MVP), private + presigned URL |
 | IAM                                                       | Instance profile EC2 least privilege (SQS, Bedrock, SSM, Cognito Admin\*, S3 nếu dùng); GitHub OIDC provider dùng chung và role deploy riêng cho từng pipeline, khóa theo repository, workflow và nhánh `main` |
 | KMS                                                       | Mã hóa; **ưu tiên key do AWS quản lý** (aws/ssm, aws/rds, aws/s3) để không phát sinh phí key riêng |
-| Parameter Store                                           | Connection string, ModelId, cấu hình quota, ID Cognito, origin secret                              |
+| Parameter Store                                           | Connection string, ModelId, cấu hình quota, ID Cognito                                             |
 | CloudWatch (retention 7 ngày)                             | Log, alarm, metric (mục 10)                                                                        |
 | **Amazon Bedrock**                                        | LLM sinh câu hỏi (endpoint gọi từ EC2 worker tại `ap-southeast-1`; dùng inference profile `global.*` định tuyến suy luận đa region, xem mục 1, 6 & 10) — khoản chi phí biến đổi lớn nhất, tính riêng ở mục 6 |
 
-### 5.3 CloudFront → EC2 (đã chốt, 19/11/2026)
+### 5.3 Truy cập trực tiếp EC2 qua Nginx (chốt 27/11/2026, thay CloudFront → EC2 của 19/11)
 
-Không dùng ALB, nên kết nối này phải tự bảo mật:
+Không dùng CloudFront, không dùng ALB. Trình duyệt gọi thẳng Nginx trên EC2, nên Nginx đảm nhận cả TLS, phục vụ frontend và proxy API. Mẫu cấu hình: `infra/nginx/exammaker.conf.example`.
 
-- **Domain bắt buộc**: cần một domain có thể tạo bản ghi DNS. Frontend: `app.<domain>` (alias CloudFront). Origin API: `origin.<domain>` → A record trỏ **Elastic IP** (CloudFront yêu cầu origin là hostname, không dùng IP trần).
-- **HTTPS ở origin**: Nginx trên EC2 terminate TLS cho `origin.<domain>` bằng chứng chỉ **Let's Encrypt** (certbot). CloudFront origin: **Origin protocol = HTTPS only**, domain khớp chứng chỉ (CloudFront kiểm tra chứng chỉ origin, **không** chấp nhận self-signed). Gia hạn tự động bằng certbot timer. ACM chỉ dùng cho chứng chỉ phía CloudFront (phải ở us-east-1).
-  - Let's Encrypt HTTP-01 cần port 80 mở ra internet khi cấp/gia hạn: mở **80** chỉ để phục vụ challenge + trả lỗi cho request khác; **443** chỉ cho CloudFront. (Hoặc DNS-01 nếu DNS có API.)
-- **Security Group EC2**: 443 chỉ từ **managed prefix list của CloudFront** (`com.amazonaws.global.cloudfront.origin-facing`); lưu ý prefix list này chiếm nhiều dòng quota rule của SG — kiểm tra quota trước. SSH đóng; quản trị bằng SSM Session Manager.
-- **Chặn gọi trực tiếp vào origin**: CloudFront thêm **custom origin header** bí mật (vd `X-Origin-Verify: <secret>`, lưu Parameter Store); Nginx từ chối request thiếu/sai header.
-- **Behavior `/api/*`**:
-  - Allowed methods: `GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE`.
-  - Cache policy: **`CachingDisabled`** — không cache dữ liệu riêng tư.
-  - Origin request policy: **custom policy bắt buộc**; chuyển tiếp `Authorization`, query và
-    các header API cần thiết, đặc biệt `CloudFront-Viewer-Address`; **không chuyển tiếp
-    `Host`** để khớp chứng chỉ/`server_name` của origin. Không dùng managed policy thay thế
-    nếu chưa xác minh policy đó có `CloudFront-Viewer-Address`.
-  - Origin read timeout mặc định đủ vì tác vụ AI chạy async; không cho API request dài.
-  - Nginx đặt `X-Forwarded-For/Proto`; .NET bật `ForwardedHeaders` và chỉ tin Nginx.
-- **Behavior frontend**: S3 origin qua OAC. Behavior mặc định `/*` dùng cache policy HTML
-  ngắn (min `0`, default `60`, max `300` giây) và CloudFront Function rewrite route. Hai
-  behavior `/_next/static/*` và `/assets/*` dùng cache policy asset lâu (TTL tối đa
-  `31536000` giây) cho file có hash trong tên. Invalidate khi deploy.
-- Một domain cho cả web và API → không cần cấu hình CORS phức tạp.
+- **Domain & DNS**: một hostname `app.<domain>` → A record trỏ **Elastic IP**, quản lý ở DNS của nhà cung cấp domain (không dùng Route 53). `origin.<domain>` không còn cần.
+- **HTTPS**: Nginx terminate TLS cho `app.<domain>` bằng chứng chỉ **Let's Encrypt** (certbot, HTTP-01), gia hạn tự động bằng certbot timer. Không dùng ACM.
+  - Port **80**: phục vụ `/.well-known/acme-challenge/`, mọi request khác redirect 301 sang HTTPS.
+  - Port **443**: nhận từ internet.
+- **Security Group EC2**: 80 và 443 mở cho `0.0.0.0/0` (và `::/0` nếu bật IPv6). SSH đóng; quản trị bằng SSM Session Manager.
+- **`/api/*`** → `127.0.0.1:5000`, giữ nguyên tiền tố `/api` (route API là `/api/v1/...`).
+  - `Cache-Control: no-store`, không cache dữ liệu riêng tư.
+  - Nginx **ghi đè** `X-Forwarded-For` bằng `$remote_addr` (không nối thêm, để client không chèn IP giả) và đặt `X-Forwarded-Proto`; .NET bật `ForwardedHeaders`, chỉ tin proxy loopback, `ForwardLimit = 1`.
+  - `proxy_read_timeout` mặc định 60 giây đủ vì tác vụ AI chạy async; không cho API request dài.
+  - Health check của API ở `/health` trên Kestrel (gọi `127.0.0.1:5000/health` từ EC2), không mở qua Nginx.
+- **Frontend tĩnh**: root `/var/www/exammaker-frontend/current` (symlink tới release, mục 11). `try_files $uri $uri/index.html $uri/ =404` thay CloudFront Function để refresh/deep link hoạt động; đường dẫn thiếu `/` cuối được Nginx redirect 301. Không trả `index.html` cho đường dẫn không tồn tại.
+  - Cache: `/_next/static/*` (tên file có hash) `max-age=31536000, immutable`; HTML và file khác `max-age=60`. Không cần invalidate khi deploy.
+  - Security header thay cho CloudFront Response Headers Policy: `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Content-Security-Policy: frame-ancestors 'none'` (meta CSP không hỗ trợ `frame-ancestors`).
+- Một domain cho cả web và API → không cần CORS.
+- **Đánh đổi**: không có edge cache/CDN và lớp che IP origin; mọi request đi thẳng tới EC2 `t4g.small`. Chấp nhận với quy mô demo (mục 12). Rate limit `POST /ai/generate` và quota vẫn ở API.
 
 ### 5.4 Các quyết định kiến trúc khác
 
@@ -379,13 +375,13 @@ Không dùng ALB, nên kết nối này phải tự bảo mật:
 3. **EC2 ở public subnet, RDS ở private subnet, không NAT Gateway** (NAT tốn phí đáng kể so với $200). Đã chọn `t4g` (ARM) nên build `linux-arm64`.
 4. **Secrets/config chỉ qua Parameter Store**, EC2 dùng instance profile; GitHub Actions dùng OIDC với role riêng cho từng pipeline, không dùng access key dài hạn.
 5. **Auth**: Authorization Code + PKCE với Cognito; API validate JWT (issuer, audience/client id, hết hạn) rồi tải user từ DB (mục 3.3).
-6. **Hạ tầng dựng qua Console + script trong `/infra`** (Nginx, systemd, CloudFront Function, bootstrap) kèm runbook trong `docs/`; không chứa ID/ARN thật. IaC hoàn chỉnh để sau MVP.
+6. **Hạ tầng dựng qua Console + script trong `/infra`** (Nginx, systemd, bootstrap) kèm runbook trong `docs/`; không chứa ID/ARN thật. IaC hoàn chỉnh để sau MVP.
 
 ---
 
 ## 6. Ngân sách AWS ($200)
 
-> Đơn giá tra cứu từ **AWS Pricing Calculator** (On-Demand tại region **`ap-southeast-1` — Singapore**; không dựa vào Free Tier 12 tháng của tài khoản mới để đảm bảo an toàn, chỉ tính mức _Always Free_ cho CloudFront/Cognito/SQS).
+> Đơn giá tra cứu từ **AWS Pricing Calculator** (On-Demand tại region **`ap-southeast-1` — Singapore**; không dựa vào Free Tier 12 tháng của tài khoản mới để đảm bảo an toàn, chỉ tính mức _Always Free_ cho data transfer out/Cognito/SQS).
 
 **Bộ giả định tính toán:**
 
@@ -401,17 +397,17 @@ Không dùng ALB, nên kết nối này phải tự bảo mật:
 | IPv4 công khai / Elastic IP                | 1 EIP × $0.005/giờ × 730 giờ (tính cả khi dừng EC2)                                                   | $3.65                                          | 2        | $7.30              |
 | RDS PostgreSQL (`db.t4g.micro`, Single-AZ) | $0.020/giờ × 480 giờ (07:00–23:00)                                                                    | $9.60                                          | 2        | $19.20             |
 | RDS storage (`gp3` 20 GB) + backup         | 20 GB × $0.138 + 5 GB manual snapshot × $0.095 (auto backup ≤ 20 GB free; trần autoscaling max 40 GB) | $3.24                                          | 2        | $6.48              |
-| CloudFront                                 | Always Free (≤ 1 TB data out + 10M HTTPS requests/tháng; demo < 10 GB)                                | $0.00                                          | 2        | $0.00              |
+| Data transfer out (EC2 → Internet)         | Always Free (≤ 100 GB/tháng gộp mọi dịch vụ; demo < 10 GB; không dùng CloudFront)                    | $0.00                                          | 2        | $0.00              |
 | S3                                         | ≤ 5 GB × $0.025/GB + ~50,000 PUT/GET requests                                                         | $0.40                                          | 2        | $0.80              |
 | Cognito                                    | Always Free (≤ 10,000 MAU; quy mô dự án < 100 user)                                                   | $0.00                                          | 2        | $0.00              |
 | SQS (+ DLQ)                                | Always Free (≤ 1,000,000 requests/tháng; worker long-polling 20s ~260k reqs)                          | $0.00                                          | 2        | $0.00              |
 | CloudWatch (log 7 ngày, alarm, metric)     | 5 GB log + 10 alarm/metric đầu free; dự trù vượt nhẹ log/metric                                       | $1.50                                          | 2        | $3.00              |
-| Domain / Route 53                          | Hosted zone $0.50 + queries $0.40/tháng (+ phí domain ~$10.00/năm tính 1 lần)                         | $0.90 (+ $10 một lần)                          | 2        | $11.80             |
+| Domain                                     | Phí domain ~$10.00/năm tính 1 lần; DNS ở nhà cung cấp domain (không dùng Route 53)                    | $0.00 (+ $10 một lần)                          | 2        | $10.00             |
 | **Bedrock**                                | 4k in + 4k out tokens/job: 500 jobs Dev (Haiku 4.5: $12.00) + 100 jobs Demo (Sonnet 4.6: $7.20)/tháng | $19.20                                         | 2        | $38.40             |
 | **Dự phòng**                               | **≥ 20% ngân sách $200 (22.5%)** — bù khi chạy lố giờ hoặc tăng lượt gọi AI                           | —                                              | —        | **$45.00**         |
-| **Tổng**                                   | Hạ tầng ($74.70) + Bedrock ($38.40) + Dự phòng ($45.00)                                               | **$51.55/tháng** (+ $10 domain & $45 dự phòng) | 2        | **$158.10 ≤ $200** |
+| **Tổng**                                   | Hạ tầng ($72.90) + Bedrock ($38.40) + Dự phòng ($45.00)                                               | **$50.65/tháng** (+ $10 domain & $45 dự phòng) | 2        | **$156.30 ≤ $200** |
 
-> _Ghi chú độ an toàn:_ Ngay cả trong trường hợp cao điểm chạy **24/7 (730 giờ/tháng)** suốt cả 2 tháng không tắt máy (EC2 +$10.60, RDS +$10.00 → tổng +$20.60 so với $158.10) hoặc chọn `t3.small` (x86, +$4.98), tổng chi phí toàn dự án kể cả $45.00 dự phòng vẫn chỉ ở mức **$178.70–$183.68 ≤ $200.00**.
+> _Ghi chú độ an toàn:_ Ngay cả trong trường hợp cao điểm chạy **24/7 (730 giờ/tháng)** suốt cả 2 tháng không tắt máy (EC2 +$10.60, RDS +$10.00 → tổng +$20.60 so với $156.30) hoặc chọn `t3.small` (x86, +$4.98), tổng chi phí toàn dự án kể cả $45.00 dự phòng vẫn chỉ ở mức **$176.90–$181.88 ≤ $200.00**.
 
 **Kiểm soát chi phí (nhiều lớp, vì Budgets không tự ngắt):**
 
@@ -531,7 +527,7 @@ Quy ước: lỗi `application/problem+json`; phân trang `page/pageSize`; UTC I
 ### 9.2 Frontend (static export) — các điểm phải kiểm tra
 
 - **Routing**: bật `trailingSlash: true`; route động theo id **không** dùng `/exams/[id]` thuần (static export cần biết trước tham số) → dùng trang tĩnh đọc **query string** (`/exams/view?id=…`) hoặc client-side routing.
-- **Refresh/deep link**: dùng **CloudFront Function** (viewer request, chỉ gắn vào behavior `/*`) để ghép `…/` → `…/index.html`. **Không** dùng "custom error response 403/404 → index.html" vì cấu hình đó áp cho cả distribution và sẽ che lỗi của `/api/*`.
+- **Refresh/deep link**: Nginx dùng `try_files $uri $uri/index.html $uri/ =404` trong `location /` để ghép `…/` → `…/index.html` (mục 5.3). **Không** trả `index.html` cho mọi 404 vì sẽ che lỗi thật và lỗi của `/api/*`.
 - **Đăng nhập**: Authorization Code + PKCE; kiểm thử các ca: refresh trang giữa chừng, token hết hạn → refresh token, đăng xuất (xóa phiên Cognito), callback URL đúng domain. Cân nhắc nơi lưu token (SPA có rủi ro XSS → CSP chặt, không render HTML từ AI; render Markdown/KaTeX có sanitize).
 - **Auth guard** phía client chỉ là UX; quyền thật ở API.
 - **Job async**: polling `GET /ai/jobs/{id}` (backoff), hiển thị Queued/Running/Failed rõ ràng, cho phép rời trang và quay lại xem job.
@@ -546,7 +542,7 @@ Quy ước: lỗi `application/problem+json`; phân trang `page/pageSize`; UTC I
 - **Quy tắc 401** (khớp A3): refresh một lần, gọi lại một lần. Refresh bị từ chối dứt khoát → `signedOut` → tự đăng nhập lại. Refresh được mà gọi lại vẫn 401 → trang `denied` (liên hệ quản trị viên), **không** tự đăng nhập lại để tránh vòng lặp. 403 không đụng đến phiên.
 - **Đăng xuất**: xóa phiên → xóa cache TanStack Query → thu hồi refresh token (best effort, chờ tối đa 5 giây) → điều hướng tới `/logout` của Cognito.
 - **CSP**: static export không có header nên `frontend/scripts/inject-csp.mjs` chèn `<meta http-equiv="Content-Security-Policy">` vào mọi file HTML sau `next build`, `script-src` chỉ có `'self'` và hash sha256 của script inline (không `'unsafe-inline'`/`'unsafe-eval'`). `next dev` không có CSP.
-- **Header đề xuất cho O5** (CloudFront Response Headers Policy trên behavior `/*`): `Content-Security-Policy: frame-ancestors 'none'` (meta CSP không hỗ trợ `frame-ancestors`), `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+- **Header do Nginx thêm** (mục 5.3, `infra/nginx/exammaker.conf.example`): `Content-Security-Policy: frame-ancestors 'none'` (meta CSP không hỗ trợ `frame-ancestors`), `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
 - Cấu hình build-time `NEXT_PUBLIC_COGNITO_DOMAIN`, `NEXT_PUBLIC_COGNITO_CLIENT_ID` (tuỳ chọn `NEXT_PUBLIC_API_BASE_URL`) lấy từ Parameter Store/OPS, không commit. Chi tiết và checklist smoke test: `docs/b2-auth-frontend.md`.
 
 #### Chi tiết triển khai B8
@@ -597,7 +593,7 @@ Quy ước: lỗi `application/problem+json`; phân trang `page/pageSize`; UTC I
 
 **Bảo mật**
 
-- HTTPS toàn bộ (viewer: CloudFront; origin: Nginx). S3 private, frontend qua OAC.
+- HTTPS toàn bộ, TLS terminate ở Nginx (Let's Encrypt); port 80 chỉ redirect và phục vụ ACME. S3 private, chỉ chứa release cho CI/CD.
 - RDS private + mã hóa; SG chỉ cho SG của EC2.
 - IAM least privilege; không commit secret; không dùng access key trên EC2.
 - Validate JWT + kiểm tra role/tổ/ownership ở **mọi** endpoint; không tin dữ liệu client.
@@ -621,7 +617,7 @@ Quy ước: lỗi `application/problem+json`; phân trang `page/pageSize`; UTC I
 
 - **Frontend**: GitHub Actions dùng OIDC assume role frontend; chỉ workflow có claim name `Deploy frontend`, repository/branch trong `sub` và `ref` `main` được deploy → build → đóng gói release → upload S3 → gọi SSM để EC2 giải nén, đổi symlink Nginx và kiểm tra asset. Rollback: đổi lại release trước (giữ 5 release gần nhất trên EC2).
 - **Backend**: build/publish (`linux-arm64`) → đẩy artifact lên S3/SSM → trên EC2 giải nén vào thư mục theo phiên bản (`/opt/exammaker/releases/<id>`), đổi symlink `current`, restart service systemd (API + Worker). **Giữ N bản gần nhất** để rollback bằng cách đổi lại symlink. Kiểm tra health endpoint sau deploy.
-- **Migration**: dùng EF Core migration bundle chạy **trước** khi chuyển phiên bản mới; thay đổi schema theo kiểu **tương thích ngược** (thêm cột/bảng trước, xóa sau), để rollback code không vỡ DB. **Chụp snapshot RDS thủ công** trước migration lớn.
+- **Migration**: dùng EF Core migration bundle chạy **trước** khi chuyển phiên bản mới; thay đổi schema theo kiểu **tương thích ngược** (thêm cột/bảng trước, xóa sau), để rollback code không vỡ DB. **Chụp snapshot RDS thủ công** trước migration lớn. Push lên `main` không tự chụp snapshot (`create_rds_snapshot` chỉ có ở `workflow_dispatch`), nên trước khi merge một bản có migration, người giữ account chụp snapshot tay.
 - Môi trường: tối thiểu `local` + `demo/prod` (không dựng môi trường staging đầy đủ vì ngân sách); nêu rõ nếu dùng chung.
 
 ---
@@ -655,7 +651,7 @@ Quy ước: lỗi `application/problem+json`; phân trang `page/pageSize`; UTC I
 ## 13. Checklist trước khi giao AI agent viết code
 
 - [x] Chốt quy trình duyệt câu hỏi và đề thi (mục 3–4) — **bắt buộc**
-- [x] Chốt cấu hình CloudFront → EC2 + HTTPS + domain (mục 5.3) — **bắt buộc**
+- [x] Chốt đường vào EC2 + HTTPS + domain (mục 5.3; đổi sang truy cập trực tiếp Nginx 27/11/2026) — **bắt buộc**
 - [x] Phiên bản/snapshot đề thi (mục 4.3, 8) — **bắt buộc**
 - [x] Idempotency + retry cho SQS Worker (mục 4.1.1) — **bắt buộc**
 - [x] Tính ngân sách AWS + Bedrock (mục 6) — **bắt buộc**
@@ -683,10 +679,11 @@ Tất cả các điểm nghiệp vụ và điểm AWS đã chốt (xem bên dư�
 - **Xuất PDF bằng trình duyệt trong MVP**, DOCX để sau (mục 4.4). _Chốt 17/11/2026._
 - **Quy mô dự kiến** (mục 12). _Chốt 17/11/2026._
 - **Mức dự phòng ngân sách ≥ 20% (≈ $40)** (mục 6). _Chốt 18/11/2026._
-- **Domain & chứng chỉ origin**: `app.<domain>` (CloudFront) và `origin.<domain>` (A record → Elastic IP); Let's Encrypt cấp bằng **HTTP-01** — port 80 chỉ phục vụ `/.well-known/acme-challenge/`, port 443 chỉ nhận từ CloudFront (mục 5.3). Không cấp quyền sửa Route 53 cho EC2. _Chốt 19/11/2026._
+- **Domain & chứng chỉ**: `app.<domain>` (A record → Elastic IP, DNS ở nhà cung cấp domain, không dùng Route 53); Let's Encrypt cấp bằng **HTTP-01** cho `app.<domain>` — port 80 phục vụ `/.well-known/acme-challenge/` và redirect HTTPS, port 443 mở cho internet (mục 5.3). _Chốt 19/11/2026; bỏ CloudFront, Route 53 và `origin.<domain>` 27/11/2026._
+- **Không dùng CloudFront**: trình duyệt gọi thẳng Nginx trên EC2; Nginx phục vụ frontend tĩnh, proxy `/api/*`, thêm security header và cache header (mục 5.3). Chấp nhận mất edge cache và lớp che IP origin với quy mô demo. _Chốt 27/11/2026._
 - **Bedrock & quota AI**: region `ap-southeast-1`; Claude Haiku 4.5 (`global.anthropic.claude-haiku-4-5-20251001-v1:0`) cho dev/test, Claude Sonnet 4.6 (`global.anthropic.claude-sonnet-4-6`) cho demo (ModelId đọc từ Parameter Store; các model Claude 3/3.5 cũ đã EOL tại `ap-southeast-1`). **Hệ quả cross-region (đã chốt chấp nhận đánh đổi):** dù endpoint API gọi từ `ap-southeast-1`, inference profile `global.*` định tuyến yêu cầu suy luận tới bất kỳ AWS Region thương mại nào được hỗ trợ (prompt gồm ghi chú tự do của giáo viên có thể rời Singapore; chưa có bộ lọc PII tự động trong MVP nên kiểm soát bằng quy tắc người dùng và cảnh báo UI dự kiến ở task B8), và EC2 IAM policy cần cấp ARN `inference-profile/global.*` cùng các ARN `foundation-model` đích tương ứng (`arn:aws:bedrock:*::foundation-model/...`, `arn:aws:bedrock:::foundation-model/...`) gắn điều kiện `bedrock:InferenceProfileArn` để chỉ cho phép gọi qua đúng profile đã duyệt. Quota **10 job/user/ngày**, **10 câu/job**, **100.000 token/user/ngày**, trần hệ thống **500.000 token/ngày**; bước kiểm chứng đáp án bật/tắt bằng cấu hình — **tắt khi dev, bật khi demo** (mục 4.1.2, 6, 10). _Chốt 19/11/2026; cập nhật model ACTIVE & chốt đánh đổi cross-region 22/11/2026._
 - **Kiến trúc CPU**: **`t4g.small`** (ARM64) cho EC2 và **`db.t4g.micro`** cho RDS; backend publish `linux-arm64` (mục 5.2, 11). _Chốt 19/11/2026._
-- **Công cụ hạ tầng**: dựng qua **AWS Console + script/file cấu hình mẫu trong `/infra`** (Nginx, systemd, CloudFront Function, bootstrap) và **ghi runbook trong `docs/`**; IaC hoàn chỉnh để sau MVP (mục 5.4). _Chốt 19/11/2026._
+- **Công cụ hạ tầng**: dựng qua **AWS Console + script/file cấu hình mẫu trong `/infra`** (Nginx, systemd, bootstrap) và **ghi runbook trong `docs/`**; IaC hoàn chỉnh để sau MVP (mục 5.4). _Chốt 19/11/2026._
 - **Backfill `audit_logs.department_id` theo phương án (b)**: chỉ backfill từ các thực thể hiện có mang tổ bất biến (`Question`, `Exam`, `ExamVersion`, `Department`); lịch sử cũ trước migration của `User`, `Subject`, `Topic`, `QuestionSet`, `AiJob` và thực thể đã xóa trước migration giữ `department_id` NULL (chỉ Admin xem) để không lộ lịch sử chéo tổ (mục 3.2, 8.1). _Chốt 22/11/2026._
 - **Quyền & phạm vi xuất đề (B10)**: Head xuất được đề học sinh của mọi đề trong tổ (ai xem được đáp án thì xem được đề học sinh); chỉ xuất phiên bản `Submitted`/`Approved`/`Published`, không xuất `Draft`/`Rejected`/`Archived` (mục 3.2, 4.4). _Chốt 24/11/2026._
 
@@ -711,6 +708,9 @@ Tất cả các điểm nghiệp vụ và điểm AWS đã chốt (xem bên dư�
 ---
 
 ## Lịch sử thay đổi
+
+**0.27 — 28/11/2026**
+- Bỏ CloudFront và Route 53 (chốt 27/11/2026): trình duyệt gọi thẳng Nginx trên EC2 qua `app.<domain>`. Viết lại mục 5.1–5.3 (Nginx phục vụ frontend, proxy `/api/*`, ghi đè `X-Forwarded-For`, security/cache header thay CloudFront), cập nhật 5.2, 5.4, 6 (bỏ dòng CloudFront/Route 53, tổng $156.30), 9.2, 10, 11 (snapshot RDS tay trước merge có migration), 13, 14. `infra/nginx/exammaker.conf.example` viết lại cho `app.<domain>`, bỏ `origin-secret.conf.example`; runbook O5 và phần `Origin/VerifySecret` đánh dấu không còn dùng.
 
 **0.26 — 25/11/2026**
 - Làm mới giao diện frontend: token màu theo vai trò (`@theme`), font Be Vietnam Pro và Noto Serif tự host qua `next/font`, menu dọc có nút đóng/mở (nhớ ở `localStorage` key `exammaker.ui.sidebar`), tấm bảng đầu trang, component dùng chung, viết lại câu chữ và mục "Cần bạn xử lý" trên trang chủ. Không đổi API. Thêm "Chi tiết triển khai giao diện" ở 9.2, đổi tên menu "Sinh câu bằng AI" ở B8.

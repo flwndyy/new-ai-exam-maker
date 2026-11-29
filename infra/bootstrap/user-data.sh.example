@@ -33,7 +33,6 @@ ln -sfn "${CERTBOT_VENV}/bin/certbot" /usr/local/bin/certbot
 # Copy the reviewed files from this repository during O3/O4/O15 deployment:
 #   infra/nginx/exammaker.conf.example
 #   infra/nginx/acme-http.conf.example
-#   infra/nginx/origin-secret.conf.example
 #   infra/systemd/exammaker-api.service.example
 #   infra/systemd/exammaker-worker.service.example
 #   infra/systemd/certbot-renew.service.example

@@ -4,7 +4,7 @@ Tài liệu ngữ cảnh gốc của dự án: @docs/context.md — đọc trư�
 
 ## Cấu trúc repo
 
-- `/frontend` — giao diện web (Next.js, build static, đẩy lên S3 + CloudFront)
+- `/frontend` — giao diện web (Next.js, build static, Nginx trên EC2 phục vụ; release đi qua S3 + SSM)
 - `/backend` — API + worker (.NET, chạy trên EC2)
 - `/infra` — hạ tầng AWS
 - `/docs` — tài liệu (context.md, ERD, API contract)

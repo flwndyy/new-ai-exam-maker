@@ -7,10 +7,10 @@ khung cấu hình, chưa phải IaC hoàn chỉnh. Xem [`../docs/aws-runbook.md`
 ## Phạm vi
 
 - `bootstrap/`: mẫu user-data cho EC2 ARM64.
-- `nginx/`: mẫu reverse proxy cho `origin.<domain>`, gồm HTTP-01 và TLS.
+- `nginx/`: mẫu Nginx cho `app.<domain>`: HTTP-01, TLS, phục vụ frontend tĩnh và proxy `/api/*` tới API.
 - `systemd/`: mẫu service cho API, Worker và timer gia hạn Certbot.
 - `certbot/`: deploy hook kiểm tra và reload Nginx sau khi chứng chỉ gia hạn thành công.
-- `cloudfront-function/`: function viewer-request cho route static export.
+- `cloudfront-function/`: **không còn dùng** (đã bỏ CloudFront từ 27/11/2026; Nginx tự ghép `index.html`). Giữ lại vì CI vẫn chạy test của nó; có thể xóa ở PR sau cùng với bước test trong `ci.yml`.
 - `iam/`: policy mẫu cho instance profile EC2 và GitHub Actions OIDC frontend/backend; thay
   placeholder trong AWS, không commit ARN thật. Xem thêm
   [`../docs/aws-o6-github-oidc.md`](../docs/aws-o6-github-oidc.md),
@@ -32,7 +32,7 @@ Các file có đuôi `.example` chỉ chứa placeholder. Thay thế trong lúc 
 trị từ AWS Systems Manager Parameter Store. Không commit secret, account ID, resource ID,
 ARN, private key hoặc domain production thật vào thư mục này.
 
-VPC, subnet, Security Group, EC2, S3, CloudFront và DNS thật được tạo theo hướng dẫn ở O2–O5.
+VPC, subnet, Security Group, EC2, S3 và DNS thật được tạo theo hướng dẫn ở O2–O4 (O5 CloudFront không còn dùng).
 Cognito (O9) và RDS PostgreSQL (O10) được triển khai và kiểm tra tự động thông qua các script
 trong `infra/cognito/` và `infra/rds/` kết hợp lưu trữ tham số an toàn trong SSM Parameter Store.
 O1 không tự provision tài nguyên AWS.

@@ -4,14 +4,17 @@ namespace ExamMaker.Api.Tests;
 
 public sealed class NginxForwardedHeadersTests
 {
+    // Browsers reach Nginx directly (no CloudFront, docs/context.md 5.3), so the client IP must
+    // come from the TCP peer. Appending or trusting a client-sent header would let callers spoof it.
     [Fact]
-    public void Normalizes_cloudfront_viewer_address_before_forwarding_to_kestrel()
+    public void Overwrites_forwarded_for_with_the_tcp_peer_address()
     {
         var config = File.ReadAllText(FindRepositoryFile("infra", "nginx", "exammaker.conf.example"));
 
-        Assert.Contains("map $http_cloudfront_viewer_address $exammaker_client_ip", config);
-        Assert.Contains("proxy_set_header X-Forwarded-For $exammaker_client_ip;", config);
-        Assert.DoesNotContain("proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;", config);
+        Assert.Contains("proxy_set_header X-Forwarded-For $remote_addr;", config);
+        Assert.DoesNotContain("$proxy_add_x_forwarded_for", config);
+        Assert.DoesNotContain("$http_cloudfront_viewer_address", config);
+        Assert.DoesNotContain("$http_x_forwarded_for", config);
     }
 
     private static string FindRepositoryFile(params string[] parts)

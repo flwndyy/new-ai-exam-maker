@@ -1,5 +1,10 @@
 # O5 — S3 private, OAC và CloudFront
 
+> **Không còn dùng từ 27/11/2026.** Team đã bỏ CloudFront: trình duyệt gọi thẳng Nginx trên
+> EC2, Nginx phục vụ frontend tĩnh và proxy `/api/*` (xem `docs/context.md` mục 5.3,
+> `docs/aws-o4-domain-https.md` và `docs/aws-o7-frontend-cicd.md`). S3 chỉ còn chứa release
+> cho CI/CD. **Không làm theo tài liệu này khi dựng môi trường mới**; giữ lại để tham khảo lịch sử.
+
 Tài liệu này triển khai frontend Next.js static export qua S3 private và CloudFront, đồng
 thời định tuyến `/api/*` tới Nginx trên EC2. Các giá trị `<domain>`, `<bucket-name>`,
 `<distribution-id>`, ARN và secret chỉ là placeholder; thay trong AWS Console, không commit

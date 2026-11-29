@@ -45,7 +45,7 @@ info:
 
 servers:
   - url: /api/v1
-    description: Cùng origin với frontend (CloudFront `/api/*` → EC2)
+    description: Cùng origin với frontend (Nginx trên EC2 proxy `/api/*` tới API)
 
 security:
   - bearerAuth: []

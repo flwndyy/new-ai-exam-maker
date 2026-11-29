@@ -133,7 +133,7 @@ Quy tắc chặn nhau (ưu tiên làm sớm):
 - [ ] O2. VPC: public subnet cho EC2, private subnet cho RDS, **không NAT Gateway**; Security Group: EC2 443 chỉ từ prefix list CloudFront, 80 chỉ cho Let's Encrypt, **không mở SSH**; RDS chỉ nhận SG của EC2 (E3, mục 5.3). Kiểm tra quota rule của SG.
 - [ ] O3. EC2 + EBS + Elastic IP + SSM Session Manager + instance profile least-privilege (SQS, Bedrock, SSM, Cognito Admin*) (mục 5.2).
 - [ ] O4. Domain + DNS (`app.`, `origin.`), ACM (us-east-1), Nginx + Let's Encrypt + timer gia hạn, kiểm tra header `X-Origin-Verify`, `ForwardedHeaders` (C2, mục 5.3).
-- [ ] O5. S3 (OAC) + CloudFront: behavior `/api/*` (CachingDisabled, AllViewerExceptHostHeader, đủ HTTP methods, custom header) và `/*` (S3 + **CloudFront Function** thêm `index.html`, **không** dùng custom error 403/404) (E2).
+- [ ] ~~O5. S3 (OAC) + CloudFront:~~ **Hủy 27/11/2026** — bỏ CloudFront, Nginx trên EC2 phục vụ frontend + proxy `/api/*` (context.md mục 5.3). Nội dung cũ: behavior `/api/*` (CachingDisabled, AllViewerExceptHostHeader, đủ HTTP methods, custom header) và `/*` (S3 + **CloudFront Function** thêm `index.html`, **không** dùng custom error 403/404) (E2).
 - [ ] O6. GitHub OIDC provider + role deploy, trust policy khóa theo repo + nhánh `main` (E1).
 - [ ] O7. CI/CD **frontend**: build → `s3 sync` → invalidation, giữ artifact bản trước để rollback (E8). *Cần B1.*
 - [ ] O8. Dựng/thử luồng đăng nhập từ đầu đến cuối với DEV-B (callback URL đúng domain).

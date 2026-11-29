@@ -50,7 +50,7 @@ Tài liệu quy định cấu trúc cây tham số tập trung tại **AWS Syste
 | | `/exammaker/dev/AiQuota/MaxAttempts` | `String` | `3` | `AiQuota:MaxAttempts` (`AiQuotaOptions.cs`, khớp SQS `maxReceiveCount=3`) |
 | **AI Rate Limit (O12)** | `/exammaker/dev/AiRateLimit/PermitLimit` | `String` | `5` | `AiRateLimit:PermitLimit` (`AiRateLimiting.cs`) |
 | | `/exammaker/dev/AiRateLimit/Window` | `String` | `00:01:00` | `AiRateLimit:Window` (`AiRateLimiting.cs`) |
-| **Origin Secret (O12, Ops prefix)** | `/exammaker-ops/dev/Origin/VerifySecret` | **`SecureString`** | Tự sinh 64 ký tự hex (256-bit) | Header `X-Origin-Verify` trên CloudFront (O5) và `/etc/exammaker/origin-secret.conf` trên Nginx (O4); tách khỏi `/exammaker/dev/*` để app role không đọc được |
+| **Origin Secret (O12, Ops prefix)** | `/exammaker-ops/dev/Origin/VerifySecret` | **`SecureString`** | Tự sinh 64 ký tự hex (256-bit) | **Không còn dùng từ 27/11/2026** (đã bỏ CloudFront, xem mục 4.3). Trước đây: header `X-Origin-Verify` trên CloudFront (O5) và `/etc/exammaker/origin-secret.conf` trên Nginx (O4) |
 | **CloudWatch (O12)** | `/exammaker/dev/CloudWatch/LogGroupName` | `String` | `/exammaker/dev/app` | IAM policy EC2 (O3), CloudWatch (O13) |
 | | `/exammaker/dev/CloudWatch/MetricNamespace` | `String` | `ExamMaker/Dev` | IAM policy EC2 (O3), CloudWatch (O13) |
 
@@ -128,6 +128,8 @@ aws ssm put-parameter --region ap-southeast-1 --name /exammaker/dev/AiGeneration
 ```
 
 ### 4.3 Lấy `Origin/VerifySecret` để cấu hình Nginx (O4) & CloudFront (O5)
+
+> **Không còn dùng từ 27/11/2026.** Team đã bỏ CloudFront; Nginx không còn kiểm `X-Origin-Verify` và không còn file `/etc/exammaker/origin-secret.conf` (xem `docs/context.md` mục 5.3). Không cần làm mục 4.3 và quy trình xoay secret bên dưới khi dựng môi trường mới. Tham số `/exammaker-ops/dev/Origin/VerifySecret` (do `infra/ssm/setup-ssm.sh` tạo) có thể xóa sau khi xác nhận Nginx thật không còn include file secret.
 
 Vì `/exammaker-ops/dev/Origin/VerifySecret` được cô lập khỏi EC2 instance profile, bạn đọc secret trên **máy OPS hoặc AWS CloudShell** (`aws ssm get-parameter --region ap-southeast-1 --name /exammaker-ops/dev/Origin/VerifySecret --with-decryption --query Parameter.Value --output text`), sau đó trong phiên **EC2 SSM Session Manager** chạy đoạn script dưới đây và dán secret vào prompt ẩn (`read -r -s` không hiển thị ký tự ra màn hình và không lưu vào `.bash_history`; ghi qua file tạm `.tmp` kèm bản sao lưu `.bak` và dùng `if/else` không có `exit`):
 

@@ -4,7 +4,7 @@
 server {
     listen 80;
     listen [::]:80;
-    server_name origin.example.invalid;
+    server_name app.example.invalid;
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/letsencrypt;
