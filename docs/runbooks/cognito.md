@@ -260,6 +260,49 @@ Script gọi tối thiểu số lệnh AWS API (đọc SSM 1 lần, `describe-us
      --username "<test-email>"
    ```
 
+### 6.3 Gửi lại thư mời
+
+Dùng khi người được mời báo **sai mật khẩu tạm**, không thấy thư, hoặc mật khẩu tạm đã quá 7 ngày. Lệnh này chỉ chạy được khi tài khoản còn ở trạng thái `FORCE_CHANGE_PASSWORD` (chưa đổi mật khẩu lần đầu). Cognito sinh mật khẩu tạm **mới** và gửi lại thư; mật khẩu trong thư cũ hết hiệu lực. Không cần tạo lại user trong ứng dụng.
+
+"Quên mật khẩu" trên trang đăng nhập **không** dùng được cho tài khoản chưa đổi mật khẩu lần đầu, nên đây là cách duy nhất.
+
+Chạy bằng **SSM Run Command** (`AWS-RunShellScript`, chọn instance EC2 thủ công) hoặc CloudShell; instance profile của EC2 đã có quyền `cognito-idp:AdminCreateUser`. Thay `<email>`, không lưu email thật vào repo:
+
+```bash
+POOL=$(aws ssm get-parameter --region ap-southeast-1 --name /exammaker/dev/Cognito/UserPoolId --query Parameter.Value --output text)
+aws cognito-idp admin-get-user --region ap-southeast-1 --user-pool-id "$POOL" --username "<email>" --query UserStatus --output text
+aws cognito-idp admin-create-user --region ap-southeast-1 --user-pool-id "$POOL" --username "<email>" \
+  --message-action RESEND --desired-delivery-mediums EMAIL --query User.UserStatus --output text
+```
+
+| Kết quả `admin-get-user` | Ý nghĩa | Việc cần làm |
+|---|---|---|
+| `FORCE_CHANGE_PASSWORD` | Chưa đổi mật khẩu lần đầu | Chạy lệnh RESEND ở trên |
+| `CONFIRMED` | Đã đổi mật khẩu | Không RESEND được; người dùng bấm "Quên mật khẩu" trên trang đăng nhập |
+| `UserNotFoundException` | Email không có trong Cognito | Kiểm lại chính tả email trong trang quản trị user |
+
+Nhắc người nhận: gõ hoặc copy **đúng** chuỗi mật khẩu tạm, không lấy dấu chấm cuối câu hay dấu cách thừa (thư mặc định của Cognito có dạng `... temporary password is Abc123xyz.`, dấu `.` cuối không thuộc mật khẩu). Cách bỏ hẳn lỗi này là đổi mẫu thư ở mục 6.4.
+
+### 6.4 Thư mời tiếng Việt
+
+Thư mời mặc định của Cognito bằng tiếng Anh, không có link vào ứng dụng và đặt mật khẩu tạm ngay trước dấu chấm câu. Đổi một lần trên Console: **Cognito → User pool → Messaging → Message templates → Invitation message → Edit**.
+
+- **Subject:** `Tài khoản AI Exam Maker của bạn`
+- **Message** (Cognito bắt buộc giữ hai placeholder `{username}` và `{####}`; thay `<domain>` bằng domain thật ngay trên Console, không commit):
+
+```html
+Chào bạn,<br><br>
+Quản trị viên đã tạo tài khoản AI Exam Maker cho bạn.<br><br>
+Đăng nhập tại: https://app.<domain>/<br>
+Tên đăng nhập: chính địa chỉ email nhận thư này (mã tài khoản: {username})<br>
+Mật khẩu tạm, nằm riêng trên dòng dưới:<br>
+<b>{####}</b><br><br>
+Lần đầu đăng nhập, hệ thống yêu cầu đặt mật khẩu mới (tối thiểu 10 ký tự, có chữ hoa, chữ thường và chữ số).<br>
+Mật khẩu tạm hết hạn sau 7 ngày. Nếu báo sai mật khẩu hoặc đã hết hạn, hãy nhờ quản trị viên gửi lại thư mời.
+```
+
+Kiểm tra: tạo một user thử (mục 6.2) hoặc RESEND cho một user chưa kích hoạt, mở thư và đăng nhập bằng chuỗi trên dòng in đậm. `setup-cognito.sh` không ghi đè mẫu thư đã chỉnh tay khi chạy lại.
+
 ---
 
 ## 7. Xử lý sự cố thường gặp (Troubleshooting)
@@ -273,6 +316,7 @@ Script gọi tối thiểu số lệnh AWS API (đọc SSM 1 lần, `describe-us
 | `Missing SSM parameters` khi chạy trên Git Bash (Windows) | MSYS2 tự đổi `/exammaker/...` thành `C:/Program Files/Git/exammaker/...`. | Hai script đã tự đặt `MSYS_NO_PATHCONV=1`. Với lệnh `aws ssm` gõ tay trên Git Bash, thêm `MSYS_NO_PATHCONV=1` trước lệnh. |
 | `Permission denied` khi chạy `./infra/cognito/setup-cognito.sh` | Mất bit thực thi sau khi tải thủ công hoặc upload lên CloudShell. | Chạy `chmod +x infra/cognito/setup-cognito.sh infra/cognito/verify-cognito.sh` (và `sed -i 's/\r$//' ...` nếu copy từ Windows). |
 | `Existing App Client ... has a ClientSecret` | App Client trùng tên đã được tạo tay có kèm secret (Cognito không cho phép gỡ secret khi update). | Xoá App Client cũ trên Console rồi chạy lại script, hoặc chọn `APP_CLIENT_NAME` mới. |
+| User mới báo `Incorrect username or password` với mật khẩu tạm | Copy thừa dấu `.` cuối câu hoặc dấu cách trong thư mời mặc định; hoặc mật khẩu tạm đã quá 7 ngày; hoặc đang dùng thư cũ sau khi đã gửi lại. | Gửi lại thư mời (mục 6.3) và dùng thư mới nhất; đổi mẫu thư theo mục 6.4 để tránh lặp lại. |
 | Không nhận được email mật khẩu tạm / quên mật khẩu | Vượt giới hạn **50 email/ngày** của `COGNITO_DEFAULT` hoặc rơi vào thư mục Spam. | Kiểm tra hộp thư Spam; nếu thực sự vượt 50 email/ngày, kiểm tra hạn mức gửi email trong Cognito hoặc cân nhắc nối Amazon SES (ngoài phạm vi MVP). |
 
 ---
