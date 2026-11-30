@@ -92,7 +92,7 @@ public sealed class QuestionsHttpTests
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/v1/questions/{app.Management.View.Id}?view=current")).StatusCode);
         Assert.True(app.Management.CurrentOnly);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/v1/questions/{app.Management.View.Id}?view=bogus")).StatusCode);
-        var page =await client.GetFromJsonAsync<JsonElement>("/api/v1/questions?page=2&pageSize=3&mine=true&status=Draft");
+        var page = await client.GetFromJsonAsync<JsonElement>("/api/v1/questions?page=2&pageSize=3&mine=true&status=Draft");
         Assert.Equal(5, page.EnumerateObject().Count()); Assert.True(app.Management.Query!.Mine); Assert.Equal(2, app.Management.Query.Page);
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/questions/" + app.Management.View.Id, app.Management.Input)).StatusCode);
         foreach (var action in new[] { "submit", "withdraw", "archive", "mark-reviewed" })
