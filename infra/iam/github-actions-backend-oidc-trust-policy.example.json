@@ -11,7 +11,7 @@
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:flwndyy/new-ai-exam-maker:ref:refs/heads/main",
+          "token.actions.githubusercontent.com:sub": "repo:flwndyy@97886384/new-ai-exam-maker@1461594199:ref:refs/heads/main",
           "token.actions.githubusercontent.com:workflow": "Deploy backend",
           "token.actions.githubusercontent.com:ref": "refs/heads/main"
         }

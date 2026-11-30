@@ -3,7 +3,7 @@
 # Provisions and reconciles in ap-southeast-1:
 #   1. Private S3 artifacts bucket (Block Public Access, SSE-S3 = $0, TLS-only policy, 30-day lifecycle expiry)
 #   2. GitHub Actions OIDC IAM Role 'aem-github-backend-deploy-role' locked to:
-#        repo:flwndyy/new-ai-exam-maker:ref:refs/heads/main + workflow:"Deploy backend"
+#        repo:flwndyy@97886384/new-ai-exam-maker@1461594199:ref:refs/heads/main + workflow:"Deploy backend"
 #      with least-privilege inline policy (S3 releases prefix, SSM SendCommand to tag Name=aem-exammaker-ec2,
 #      EC2 DescribeInstances, optional RDS pre-migration snapshot)
 #   3. Least-privilege inline policy on EC2 role 'aem-exammaker-ec2-role' allowing s3:GetObject on backend/releases/*
@@ -30,6 +30,10 @@ EC2_ROLE_NAME="${EC2_ROLE_NAME:-aem-exammaker-ec2-role}"
 BACKEND_ROLE_NAME="${BACKEND_ROLE_NAME:-aem-github-backend-deploy-role}"
 RDS_INSTANCE_ID="${RDS_INSTANCE_ID:-exammaker-${ENV_NAME}-pg}"
 GITHUB_REPO="${GITHUB_REPO:-flwndyy/new-ai-exam-maker}"
+# The repository uses GitHub immutable OIDC subjects (owner@id/repo@id), so `sub` is NOT
+# "repo:<owner>/<repo>:...". Read the prefix with:
+#   gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+GITHUB_OIDC_SUB_PREFIX="${GITHUB_OIDC_SUB_PREFIX:-repo:flwndyy@97886384/new-ai-exam-maker@1461594199}"
 GITHUB_WORKFLOW_NAME="${GITHUB_WORKFLOW_NAME:-Deploy backend}"
 ARTIFACTS_RETENTION_DAYS="${ARTIFACTS_RETENTION_DAYS:-30}"
 
@@ -138,7 +142,7 @@ echo "    [HARDENED] BlockPublicAccess=ON, SSE-S3=AES256, TLS-only policy, Lifec
 # ---------------------------------------------------------------------------
 echo ""
 echo "==> 3. Configuring GitHub OIDC IAM Role '${BACKEND_ROLE_NAME}'..."
-TRUST_POLICY="$(ACCT_ENV="$ACCOUNT_ID" REPO_ENV="$GITHUB_REPO" WF_ENV="$GITHUB_WORKFLOW_NAME" jq -nc '{
+TRUST_POLICY="$(ACCT_ENV="$ACCOUNT_ID" SUB_PREFIX_ENV="$GITHUB_OIDC_SUB_PREFIX" WF_ENV="$GITHUB_WORKFLOW_NAME" jq -nc '{
   Version: "2012-10-17",
   Statement: [
     {
@@ -151,7 +155,7 @@ TRUST_POLICY="$(ACCT_ENV="$ACCOUNT_ID" REPO_ENV="$GITHUB_REPO" WF_ENV="$GITHUB_W
       Condition: {
         StringEquals: {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": ("repo:" + env.REPO_ENV + ":ref:refs/heads/main"),
+          "token.actions.githubusercontent.com:sub": (env.SUB_PREFIX_ENV + ":ref:refs/heads/main"),
           "token.actions.githubusercontent.com:workflow": env.WF_ENV,
           "token.actions.githubusercontent.com:ref": "refs/heads/main"
         }
