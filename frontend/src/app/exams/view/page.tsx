@@ -59,7 +59,7 @@ function ExamView({ id }: { id: string }) {
     },
   });
   const exam = examQuery.data;
-  const vid = exam ? pickDefaultVersionId(exam.versions, requestedVid) : undefined;
+  const vid = exam ? pickDefaultVersionId(exam.versions, requestedVid, me?.id === exam.createdBy.id) : undefined;
 
   // Pin the resolved version in the URL: otherwise a later status change (submit, review) would make
   // pickDefaultVersionId choose another version and silently swap the page under the user.

@@ -43,16 +43,25 @@ function formatSentAt(value?: string | null): string | null {
   return Number.isNaN(date.getTime()) ? null : dateFormat.format(date);
 }
 
+type ReviewTab = "questions" | "exams" | "publish";
+
+function parseTab(value: string | null): ReviewTab {
+  return value === "exams" || value === "publish" ? value : "questions";
+}
+
 function ReviewQueueContent() {
   const { me } = useAuth();
   const searchParams = useSearchParams();
-  // `?tab=exams` only picks the initial tab (e.g. the home page link); clicking tabs works as before.
-  const [tab, setTab] = useState<"questions" | "exams">(searchParams.get("tab") === "exams" ? "exams" : "questions");
+  // `?tab=exams|publish` only picks the initial tab (e.g. the home page link); clicking tabs works as before.
+  const [requestedTab, setTab] = useState<ReviewTab>(parseTab(searchParams.get("tab")));
   const [page, setPage] = useState(1);
   const [subjectId, setSubjectId] = useState("");
   const [topicId, setTopicId] = useState("");
 
   const canReview = me?.role === "head" || me?.role === "admin";
+  // Approved versions leave the review queue, so only admins (who publish them) get the publication tab.
+  const canPublish = me?.role === "admin";
+  const tab: ReviewTab = requestedTab === "publish" && !canPublish ? "questions" : requestedTab;
 
   const subjectsQuery = useQuery({
     queryKey: ["catalog", "subjects"],
@@ -109,6 +118,22 @@ function ReviewQueueContent() {
     },
   });
 
+  // Approved versions waiting for an admin to publish them (`status=Approved` is admin-only).
+  const publishQuery = useQuery({
+    queryKey: ["review", "publish", page, subjectId],
+    enabled: canPublish && tab === "publish",
+    queryFn: async () => {
+      const { data, error } = await api.GET("/review/exam-versions", {
+        params: { query: { page, pageSize: 20, subjectId: subjectId || undefined, status: "Approved" } },
+      });
+      if (error) throw new Error(getApiErrorMessage(error));
+      if (page > 1 && data && data.items.length === 0) {
+        setPage(Math.max(1, data.totalPages || page - 1));
+      }
+      return data;
+    },
+  });
+
   if (!canReview) {
     return (
       <>
@@ -120,9 +145,10 @@ function ReviewQueueContent() {
     );
   }
 
-  const activeData = tab === "questions" ? questionsQuery.data : examsQuery.data;
-  const isLoading = tab === "questions" ? questionsQuery.isLoading : examsQuery.isLoading;
-  const error = tab === "questions" ? questionsQuery.error : examsQuery.error;
+  const activeQuery = tab === "questions" ? questionsQuery : tab === "exams" ? examsQuery : publishQuery;
+  const activeData = activeQuery.data;
+  const isLoading = activeQuery.isLoading;
+  const error = activeQuery.error;
 
   // Only tabs whose list was loaded show a count; the other tab keeps its plain label until it is opened.
   const tabLabel = (label: string, totalItems?: number) =>
@@ -132,25 +158,24 @@ function ReviewQueueContent() {
     <>
       <PageHeader
         title={vi.review.title}
-        description={vi.review.queueDescription}
+        description={tab === "publish" ? vi.review.publishDescription : vi.review.queueDescription}
         tabs={
           <BoardTabs
             id={TABS_ID}
             className="px-0! sm:px-0!"
             active={tab}
             onSelect={(key) => {
-              if (key === "questions") {
-                setTab("questions");
-                setPage(1);
-              } else {
-                setTab("exams");
-                setTopicId("");
-                setPage(1);
-              }
+              const next = parseTab(key);
+              setTab(next);
+              if (next !== "questions") setTopicId("");
+              setPage(1);
             }}
             items={[
               { key: "questions", label: tabLabel(vi.review.questionsTab, questionsQuery.data?.totalItems) },
               { key: "exams", label: tabLabel(vi.review.examsTab, examsQuery.data?.totalItems) },
+              ...(canPublish
+                ? [{ key: "publish", label: tabLabel(vi.review.publishTab, publishQuery.data?.totalItems) }]
+                : []),
             ]}
           />
         }
@@ -194,9 +219,12 @@ function ReviewQueueContent() {
         {isLoading && <EmptyState busy title={vi.common.loading} />}
         {error && <Notice tone="error">{getUiErrorMessage(error)}</Notice>}
 
-        {activeData && activeData.items.length === 0 && (
-          <EmptyState title={vi.review.emptyTitle} description={vi.common.empty} />
-        )}
+        {activeData && activeData.items.length === 0 &&
+          (tab === "publish" ? (
+            <EmptyState title={vi.review.publishEmptyTitle} description={vi.review.publishEmptyDescription} />
+          ) : (
+            <EmptyState title={vi.review.emptyTitle} description={vi.common.empty} />
+          ))}
 
         {tab === "questions" && questionsQuery.data && questionsQuery.data.items.length > 0 && (
           <div>
@@ -257,6 +285,37 @@ function ReviewQueueContent() {
                     <StatusText tone={examVersionTone("Submitted")}>{vi.review.examStatuses.Submitted}</StatusText>
                     <ButtonLink href={`/review/exam/?id=${item.id}`} variant="secondary" size="sm">
                       {vi.review.openReview}
+                    </ButtonLink>
+                  </>
+                }
+              />
+            ))}
+          </div>
+        )}
+
+        {tab === "publish" && publishQuery.data && publishQuery.data.items.length > 0 && (
+          <div>
+            {publishQuery.data.items.map((item) => (
+              <ListRow
+                key={item.id}
+                tone={examVersionTone("Approved")}
+                href={`/review/exam/?id=${item.id}`}
+                title={`${item.examTitle} (v${item.versionNo})`}
+                meta={
+                  <>
+                    {vi.review.queueExamMeta(
+                      item.grade,
+                      item.questionCount,
+                      formatDecimalForInput(item.totalPoints),
+                      item.reviewedBy ? vi.review.approvedBy(item.reviewedBy.fullName, formatSentAt(item.reviewedAt)) : "",
+                    )}
+                  </>
+                }
+                end={
+                  <>
+                    <StatusText tone={examVersionTone("Approved")}>{vi.review.examStatuses.Approved}</StatusText>
+                    <ButtonLink href={`/review/exam/?id=${item.id}`} variant="secondary" size="sm">
+                      {vi.review.openPublish}
                     </ButtonLink>
                   </>
                 }

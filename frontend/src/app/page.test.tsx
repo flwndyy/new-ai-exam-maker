@@ -103,6 +103,19 @@ const reviewExam = {
   createdBy: { id: "u2", fullName: "GV B" },
 };
 
+const approvedExam = {
+  id: "AE1",
+  examTitle: "Đề chờ xuất bản",
+  versionNo: 4,
+  grade: 11,
+  questionCount: 4,
+  totalPoints: 10,
+  status: "Approved",
+  createdBy: { id: "u2", fullName: "GV B" },
+  reviewedBy: { id: "u3", fullName: "Tổ trưởng C" },
+  reviewedAt: "2026-11-25T03:00:00Z",
+};
+
 type Overrides = Partial<Record<string, () => Promise<unknown>>>;
 
 function setupApi(overrides: Overrides = {}) {
@@ -121,7 +134,8 @@ function setupApi(overrides: Overrides = {}) {
       case "/review/questions":
         return ok(page([reviewQuestion], 6));
       case "/review/exam-versions":
-        return ok(page([reviewExam], 2));
+        // Only an admin asks for the approved (awaiting publication) queue.
+        return init?.params?.query?.status === "Approved" ? ok(page([approvedExam], 1)) : ok(page([reviewExam], 2));
       default:
         throw new Error(`Unexpected GET ${key}`);
     }
@@ -204,6 +218,32 @@ describe("HomePage", () => {
     expect(paths).not.toContain("/questions");
     expect(paths).not.toContain("/ai/jobs");
     expect(paths).not.toContain("/exams");
+  });
+
+  it("admin sees approved versions awaiting publication, linking to the publish tab", async () => {
+    mocks.auth.me.role = "admin";
+    mocks.auth.me.departmentName = null;
+    renderPage();
+    const heading = await screen.findByRole("heading", { name: messages.home.publishExams });
+    const group = heading.closest("section") as HTMLElement;
+    expect(within(group).getByText(`${approvedExam.examTitle}, phiên bản v4`)).toBeTruthy();
+    expect(within(group).getByRole("link", { name: /Đề chờ xuất bản/ }).getAttribute("href")).toMatch(/^\/review\/exam\/?\?id=AE1$/);
+    expect(within(group).getByRole("link", { name: messages.home.viewAll }).getAttribute("href")).toMatch(/\/review\/?\?tab=publish/);
+    expect(mocks.apiGet).toHaveBeenCalledWith(
+      "/review/exam-versions",
+      expect.objectContaining({ params: { query: expect.objectContaining({ status: "Approved" }) } }),
+    );
+  });
+
+  it("head never asks for the publication queue", async () => {
+    mocks.auth.me.role = "head";
+    renderPage();
+    expect(await screen.findByRole("heading", { name: messages.home.reviewExams })).toBeTruthy();
+    expect(heading(messages.home.publishExams)).toBeNull();
+    expect(mocks.apiGet).not.toHaveBeenCalledWith(
+      "/review/exam-versions",
+      expect.objectContaining({ params: { query: expect.objectContaining({ status: "Approved" }) } }),
+    );
   });
 
   it("shows the empty message when every group is empty", async () => {

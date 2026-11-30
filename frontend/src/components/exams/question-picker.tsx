@@ -137,6 +137,7 @@ export function QuestionPicker({
                   <>
                     <div>{`${vi.questions.types[q.type]}, ${vi.questions.difficulties[q.difficulty]}`}</div>
                     {canAdd && q.status !== "Approved" && <div className="mt-1 text-wait-text">{vi.exams.needsApproval}</div>}
+                    {q.pendingRevision != null && <div className="mt-1 text-wait-text">{vi.exams.pendingRevisionHint}</div>}
                   </>
                 }
                 end={

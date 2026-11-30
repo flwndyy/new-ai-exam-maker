@@ -20,8 +20,8 @@ public class A2SchemaTests
         using var context = CreateContext();
         var tables = context.Model.GetEntityTypes().Select(x => x.GetTableName()).Order().ToArray();
         string[] expected = ["ai_generation_jobs", "ai_usage_daily", "audit_logs", "departments",
-            "exam_version_questions", "exam_versions", "exams", "question_set_items", "question_sets",
-            "questions", "subjects", "topics", "users"];
+            "exam_version_questions", "exam_versions", "exams", "question_approved_revisions", "question_set_items",
+            "question_sets", "questions", "subjects", "topics", "users"];
         Assert.Equal(expected.Order(), tables);
         Assert.All(context.Model.GetEntityTypes().SelectMany(x => x.GetForeignKeys()),
             key => Assert.Equal(DeleteBehavior.Restrict, key.DeleteBehavior));

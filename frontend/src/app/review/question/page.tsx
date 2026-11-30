@@ -168,11 +168,15 @@ function ReviewQuestionInner() {
 
   const canReview = me?.role === "head" || me?.role === "admin";
 
+  // Reviewers must read the round under review (`view=current`), not the older approved revision other users see.
+  // The extra key segment keeps this out of the detail page's cache; invalidating ["question", id] still reaches it.
   const questionQuery = useQuery({
-    queryKey: ["question", id],
+    queryKey: ["question", id, "current"],
     enabled: Boolean(id) && canReview,
     queryFn: async () => {
-      const { data, error } = await api.GET("/questions/{id}", { params: { path: { id: id! } } });
+      const { data, error } = await api.GET("/questions/{id}", {
+        params: { path: { id: id! }, query: { view: "current" } },
+      });
       if (error) throw new Error(getApiErrorMessage(error));
       return data;
     },

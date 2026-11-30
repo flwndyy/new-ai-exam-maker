@@ -1167,4 +1167,84 @@ describe("A10 admin, review, and role navigation screens", () => {
     expect(approve.disabled).toBe(false);
     expect(approve.getAttribute("aria-describedby")).toBeNull();
   });
+
+  it("lets an admin list approved versions awaiting publication in their own tab", async () => {
+    mocks.auth.me.role = "admin";
+    mocks.searchId = "";
+    mocks.searchExtra = "tab=publish";
+    mocks.apiGet.mockResolvedValue({
+      data: {
+        page: 1,
+        pageSize: 20,
+        totalItems: 1,
+        totalPages: 1,
+        items: [
+          {
+            id: "v1",
+            examTitle: "Kiểm tra giữa kỳ",
+            versionNo: 2,
+            grade: 10,
+            questionCount: 5,
+            totalPoints: 10,
+            status: "Approved",
+            createdBy: { id: "author", fullName: "Tác giả" },
+            reviewedBy: { id: "head", fullName: "Tổ trưởng" },
+            reviewedAt: "2026-11-22T00:00:00.000Z",
+          },
+        ],
+      },
+      error: undefined,
+    });
+
+    renderWithQuery(<ReviewQueuePage />);
+    const tab = await screen.findByRole("tab", { name: messages.review.tabWithCount(messages.review.publishTab, 1) });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(await screen.findByText("Kiểm tra giữa kỳ (v2)")).toBeTruthy();
+    // Next's Link drops the trailing slash outside the real build (trailingSlash is a next.config setting).
+    expect(screen.getByRole("link", { name: messages.review.openPublish }).getAttribute("href")).toMatch(/^\/review\/exam\/?\?id=v1$/);
+    expect(mocks.apiGet).toHaveBeenCalledWith(
+      "/review/exam-versions",
+      expect.objectContaining({ params: { query: expect.objectContaining({ status: "Approved" }) } }),
+    );
+    expect(mocks.apiGet.mock.calls.map(([p]) => p)).not.toContain("/review/questions");
+  });
+
+  it("does not offer the publication tab to a head, even when the URL asks for it", async () => {
+    mocks.auth.me.role = "head";
+    mocks.searchId = "";
+    mocks.searchExtra = "tab=publish";
+    mocks.apiGet.mockResolvedValue({
+      data: { page: 1, pageSize: 20, totalItems: 0, totalPages: 1, items: [] },
+      error: undefined,
+    });
+
+    renderWithQuery(<ReviewQueuePage />);
+    const questionsTab = await screen.findByRole("tab", { name: new RegExp(messages.review.questionsTab) });
+    expect(questionsTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("tab", { name: new RegExp(messages.review.publishTab) })).toBeNull();
+    expect(mocks.apiGet).not.toHaveBeenCalledWith(
+      "/review/exam-versions",
+      expect.objectContaining({ params: { query: expect.objectContaining({ status: "Approved" }) } }),
+    );
+  });
+
+  it("reads the round under review (view=current) on the review screen", async () => {
+    mocks.auth.me.role = "head";
+    const submittedAt = "2026-11-22T00:00:00.000Z";
+    mocks.apiGet.mockResolvedValue({
+      data: {
+        id: mocks.searchId, subjectId: "s1", topicId: "t1", departmentId: "d1", grade: 10, type: "Essay", difficulty: "Recognition",
+        stem: "Current round stem", payload: { modelAnswer: "x", rubric: [{ criterion: "c", points: 1 }] }, explanation: null,
+        status: "Submitted", revision: 2, source: "Manual", aiVerification: "NotChecked", aiVerificationNote: null,
+        aiReviewedByAuthor: false, createdBy: { id: "other", fullName: "Author" }, submittedAt, createdAt: submittedAt, updatedAt: submittedAt,
+      },
+      error: undefined,
+    });
+
+    renderWithQuery(<ReviewQuestionPage />);
+    expect(await screen.findByText("Current round stem")).toBeTruthy();
+    expect(mocks.apiGet).toHaveBeenCalledWith("/questions/{id}", {
+      params: { path: { id: mocks.searchId }, query: { view: "current" } },
+    });
+  });
 });

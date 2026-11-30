@@ -266,6 +266,11 @@ function QuestionsPageInner() {
                           <Tag tone={AI_FLAG_TONE[item.aiVerification]}>{vi.questions.aiFlags[item.aiVerification]}</Tag>
                         </span>
                       )}
+                      {item.pendingRevision != null && (
+                        <span className="mr-2 align-middle">
+                          <Tag>{vi.questions.pendingRevisionTag}</Tag>
+                        </span>
+                      )}
                       {vi.questions.metaLine(
                         vi.questions.types[item.type],
                         vi.questions.difficulties[item.difficulty],

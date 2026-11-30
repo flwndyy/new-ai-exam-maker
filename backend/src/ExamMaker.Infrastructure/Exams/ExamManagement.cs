@@ -207,14 +207,23 @@ public sealed class ExamManagement(ExamMakerDbContext database, ILogger<ExamMana
             return await VersionViewAsync(actor, id, [], cancellationToken);
         }, cancellationToken);
 
-    /// <summary>Show submitted versions to eligible non-author reviewers in submission order.</summary>
+    /// <summary>
+    /// Show submitted versions to eligible non-author reviewers in submission order; <c>Approved</c> lists the
+    /// admin-only publication queue (approved versions leave the review queue, so admins need another way in).
+    /// </summary>
     public async Task<ExamVersionPage> ReviewQueueAsync(Guid actorId, ExamReviewQuery query, CancellationToken cancellationToken)
     {
         var actor = await ActorAsync(actorId, false, cancellationToken);
         if (actor.Role is not (Roles.Head or Roles.Admin)) throw ExamRules.Forbidden();
+        var status = query.Status ?? "Submitted";
+        if (status is not ("Submitted" or "Approved")) throw ExamRules.Invalid("status");
+        if (status == "Approved" && actor.Role != Roles.Admin) throw ExamRules.Forbidden();
         ValidatePage(query.Page, query.PageSize); if (query.SubjectId == Guid.Empty) throw ExamRules.Invalid("subjectId");
-        return await PageVersionsAsync(VisibleVersions(actor).Where(v => v.Status == "Submitted" && v.Exam!.CreatedBy != actor.Id
-            && (query.SubjectId == null || v.Exam.SubjectId == query.SubjectId)).OrderBy(v => v.SubmittedAt).ThenBy(v => v.Id),
+        var source = VisibleVersions(actor).Where(v => v.Status == status && (query.SubjectId == null || v.Exam!.SubjectId == query.SubjectId));
+        // Admins never author content, so the publication queue does not exclude their own exams.
+        return await PageVersionsAsync(status == "Approved"
+                ? source.OrderBy(v => v.ReviewedAt).ThenBy(v => v.Id)
+                : source.Where(v => v.Exam!.CreatedBy != actor.Id).OrderBy(v => v.SubmittedAt).ThenBy(v => v.Id),
             query.Page, query.PageSize, cancellationToken);
     }
 

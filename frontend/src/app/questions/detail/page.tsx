@@ -284,8 +284,9 @@ function QuestionEditorForm({
   const isContentAuthor = me?.role === "teacher" || me?.role === "head";
   const isOwner = isContentAuthor && (!q || me?.id === q.createdBy.id);
   const isEditable = isOwner && (!q || q.status === "Draft" || q.status === "Rejected" || q.status === "Approved");
+  // A displayed older approved revision (pendingRevision) is not archivable: the live question is being edited or reviewed.
   const canArchive =
-    Boolean(q && q.status === "Approved") &&
+    Boolean(q && q.status === "Approved" && q.pendingRevision == null) &&
     (isOwner || me?.role === "admin" || (me?.role === "head" && me.departmentId === q?.departmentId));
 
   const busy = actionMutation.isPending || saveMutation.isPending;
@@ -337,6 +338,9 @@ function QuestionEditorForm({
       <div className="px-4 py-5 sm:px-7 sm:py-6">
         <div className={q ? "grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]" : "grid gap-5"}>
           <div className="min-w-0 space-y-4">
+            {q?.pendingRevision != null && (
+              <Notice tone="info">{vi.questions.pendingRevisionNotice(q.revision, q.pendingRevision)}</Notice>
+            )}
             {q?.reviewNote &&
               (q.status === "Rejected" ? (
                 <Notice tone="error">

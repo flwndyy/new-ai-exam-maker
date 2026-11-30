@@ -42,7 +42,8 @@ export const vi = {
     rejectedExams: "Phiên bản đề bị từ chối",
     reviewQuestions: "Câu hỏi chờ bạn duyệt",
     reviewExams: "Đề chờ bạn duyệt",
-    total: (n: number) => `${n} mục`,
+    publishExams: "Đề chờ xuất bản",
+    total:(n: number) => `${n} mục`,
     unreviewedCount: (n: number, atLeast = false) => `Còn ${n}${atLeast ? " trở lên" : ""} câu chưa rà soát`,
     rejectedExamRow: (title: string, no: number) => `${title}, phiên bản v${no}`,
     rejectedExamHint: "Tổ trưởng đã từ chối, mở để xem lý do",
@@ -108,6 +109,7 @@ export const vi = {
     revisionDrift: "Câu nguồn đã thay đổi so với lúc chọn",
     contentUnavailable: "Không xem được nội dung câu này",
     needsApproval: "Phải được duyệt trước khi gửi đề",
+    pendingRevisionHint: "Tác giả đang sửa bản mới, chưa thêm vào đề được. Hãy chờ bản mới được duyệt.",
     notApproved: "Các câu được tô đỏ chưa được duyệt.",
     conflictReload: "Đề vừa thay đổi ở nơi khác, hãy tải lại.",
     reload: "Tải lại",
@@ -271,6 +273,9 @@ export const vi = {
     authorReviewNotApplicable: "Câu tự soạn không cần rà soát.",
     emptyTitle: "Chưa có câu hỏi phù hợp",
     detailSubtitle: (typeLabel: string, revision: number) => `${typeLabel}, phiên bản ${revision}`,
+    pendingRevisionNotice: (approvedRevision: number, pendingRevision: number) =>
+      `Đây là phiên bản ${approvedRevision}, bản đã duyệt gần nhất. Tác giả đang sửa hoặc chờ duyệt phiên bản ${pendingRevision}; khi được duyệt, nội dung mới sẽ thay thế bản này.`,
+    pendingRevisionTag: "Đang có bản sửa mới",
     metaLine: (typeLabel: string, difficultyLabel: string, grade: number, topic?: string) =>
       `${typeLabel}, ${difficultyLabel}. Khối ${grade}${topic ? `, ${topic}` : ""}`,
     statuses: {
@@ -302,6 +307,13 @@ export const vi = {
     title: "Hàng đợi duyệt",
     questionsTab: "Câu hỏi chờ duyệt",
     examsTab: "Đề thi chờ duyệt",
+    publishTab: "Đề thi chờ xuất bản",
+    publishDescription: "Đề đã được duyệt, chờ bạn xuất bản. Duyệt lâu nhất ở trên.",
+    publishEmptyTitle: "Không có đề nào chờ xuất bản",
+    publishEmptyDescription: "Đề được tổ trưởng duyệt sẽ xuất hiện ở đây để bạn xuất bản.",
+    openPublish: "Xem và xuất bản",
+    approvedBy: (reviewer: string, approvedAt?: string | null) =>
+      approvedAt ? `${reviewer} duyệt lúc ${approvedAt}` : `${reviewer} đã duyệt`,
     questionTitle: "Duyệt câu hỏi",
     examTitle: "Duyệt phiên bản đề thi",
     openReview: "Xem và duyệt",

@@ -59,9 +59,10 @@ namespace ExamMaker.Infrastructure.Persistence.Migrations
                         .HasColumnName("input_tokens");
 
                     b.Property<DateTime>("LastEnqueuedAt")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
-                        .HasDefaultValueSql("now()")
-                        .HasColumnName("last_enqueued_at");
+                        .HasColumnName("last_enqueued_at")
+                        .HasDefaultValueSql("now()");
 
                     b.Property<DateTime?>("LeaseExpiresAt")
                         .HasColumnType("timestamp with time zone")
@@ -726,6 +727,78 @@ namespace ExamMaker.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("ExamMaker.Domain.Questions.QuestionApprovedRevision", b =>
+                {
+                    b.Property<Guid>("QuestionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("question_id");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<DateTime>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("approved_at");
+
+                    b.Property<Guid>("ApprovedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("approved_by");
+
+                    b.Property<string>("Difficulty")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("difficulty");
+
+                    b.Property<string>("Explanation")
+                        .HasColumnType("text")
+                        .HasColumnName("explanation");
+
+                    b.Property<int>("Grade")
+                        .HasColumnType("integer")
+                        .HasColumnName("grade");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("payload");
+
+                    b.Property<string>("Stem")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("stem");
+
+                    b.Property<Guid>("SubjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("subject_id");
+
+                    b.Property<Guid>("TopicId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("topic_id");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("type");
+
+                    b.HasKey("QuestionId", "Revision")
+                        .HasName("pk_question_approved_revisions");
+
+                    b.HasIndex("ApprovedBy")
+                        .HasDatabaseName("ix_question_approved_revisions_approved_by");
+
+                    b.ToTable("question_approved_revisions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_question_approved_revisions_difficulty", "difficulty IN ('Recognition', 'Understanding', 'Application', 'HighApplication')");
+
+                            t.HasCheckConstraint("ck_question_approved_revisions_grade", "grade IN (10, 11, 12)");
+
+                            t.HasCheckConstraint("ck_question_approved_revisions_revision", "revision >= 1");
+
+                            t.HasCheckConstraint("ck_question_approved_revisions_type", "type IN ('MultipleChoice', 'TrueFalse', 'ShortAnswer', 'Essay')");
+                        });
+                });
+
             modelBuilder.Entity("ExamMaker.Domain.Users.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1010,6 +1083,27 @@ namespace ExamMaker.Infrastructure.Persistence.Migrations
                     b.Navigation("Subject");
 
                     b.Navigation("Topic");
+                });
+
+            modelBuilder.Entity("ExamMaker.Domain.Questions.QuestionApprovedRevision", b =>
+                {
+                    b.HasOne("ExamMaker.Domain.Users.User", "Approver")
+                        .WithMany()
+                        .HasForeignKey("ApprovedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_question_approved_revisions_approver");
+
+                    b.HasOne("ExamMaker.Domain.Questions.Question", "Question")
+                        .WithMany()
+                        .HasForeignKey("QuestionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_question_approved_revisions_questions");
+
+                    b.Navigation("Approver");
+
+                    b.Navigation("Question");
                 });
 
             modelBuilder.Entity("ExamMaker.Domain.Users.User", b =>

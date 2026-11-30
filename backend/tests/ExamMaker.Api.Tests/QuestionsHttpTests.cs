@@ -86,7 +86,13 @@ public sealed class QuestionsHttpTests
         Assert.Equal(AuthTestFactory.Teacher.Id, json.GetProperty("createdBy").GetProperty("id").GetGuid());
         Assert.Equal(AuthTestFactory.Teacher.Id, app.Management.Actor);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/questions/" + app.Management.View.Id)).StatusCode);
-        var page = await client.GetFromJsonAsync<JsonElement>("/api/v1/questions?page=2&pageSize=3&mine=true&status=Draft");
+        Assert.False(app.Management.CurrentOnly);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/v1/questions/{app.Management.View.Id}?view=latestApproved")).StatusCode);
+        Assert.False(app.Management.CurrentOnly);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/v1/questions/{app.Management.View.Id}?view=current")).StatusCode);
+        Assert.True(app.Management.CurrentOnly);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/v1/questions/{app.Management.View.Id}?view=bogus")).StatusCode);
+        var page =await client.GetFromJsonAsync<JsonElement>("/api/v1/questions?page=2&pageSize=3&mine=true&status=Draft");
         Assert.Equal(5, page.EnumerateObject().Count()); Assert.True(app.Management.Query!.Mine); Assert.Equal(2, app.Management.Query.Page);
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/questions/" + app.Management.View.Id, app.Management.Input)).StatusCode);
         foreach (var action in new[] { "submit", "withdraw", "archive", "mark-reviewed" })
@@ -273,7 +279,9 @@ public sealed class FakeQuestions : IQuestionManagement
     { Capture(actorId); Query = query; return Task.FromResult(new QuestionPage(query.Page, query.PageSize, 1, 1, [View])); }
     public Task<QuestionPage> ReviewQueueAsync(Guid actorId, QuestionReviewQuery query, CancellationToken cancellationToken)
     { Capture(actorId); return Task.FromResult(new QuestionPage(query.Page, query.PageSize, 1, 1, [View])); }
-    public Task<QuestionView> GetAsync(Guid actorId, Guid id, CancellationToken cancellationToken) { Capture(actorId); return Task.FromResult(View); }
+    public bool CurrentOnly { get; private set; }
+    public Task<QuestionView> GetAsync(Guid actorId, Guid id, CancellationToken cancellationToken, bool currentOnly = false)
+    { Capture(actorId); CurrentOnly = currentOnly; return Task.FromResult(View); }
     public Task<QuestionView> CreateAsync(Guid actorId, QuestionInput input, CancellationToken cancellationToken)
     { Capture(actorId); if (ValidateInputs) QuestionRules.Validate(input); return Task.FromResult(View); }
     public Task<QuestionView> UpdateAsync(Guid actorId, Guid id, QuestionInput input, CancellationToken cancellationToken) { Capture(actorId); return Task.FromResult(View); }

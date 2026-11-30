@@ -12,15 +12,48 @@ namespace ExamMaker.Infrastructure.Questions;
 
 public sealed class QuestionManagement(ExamMakerDbContext database, ILogger<QuestionManagement> logger) : IQuestionManagement
 {
-    /// <summary>Apply visibility and bank filters in SQL before paging; never expose another author's private draft.</summary>
+    /// <summary>
+    /// Apply visibility and bank filters in SQL before paging; never expose another author's private draft.
+    /// Questions that others are editing or reviewing after an approval appear once, as their latest approved revision.
+    /// </summary>
     public async Task<QuestionPage> ListAsync(Guid actorId, QuestionQuery query, CancellationToken cancellationToken)
     {
         var actor = await ActorAsync(actorId, cancellationToken);
         ValidateQuery(query);
-        var source = database.Questions.AsNoTracking().Where(x => actor.Role == Roles.Admin || x.CreatedBy == actor.Id
-            || x.DepartmentId == actor.DepartmentId && x.Status == "Approved");
-        source = Filter(source, query).Where(x => !query.Mine || x.CreatedBy == actor.Id);
-        return await PageAsync(source.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id), query.Page, query.PageSize, cancellationToken);
+        var sharesApproved = actor.Role == Roles.Admin || actor.Role is Roles.Teacher or Roles.Head;
+        var admin = actor.Role == Roles.Admin;
+        var rows = database.Questions.AsNoTracking()
+            .Select(x => new
+            {
+                Question = x,
+                Snapshot = database.QuestionApprovedRevisions.Where(h => h.QuestionId == x.Id).OrderByDescending(h => h.Revision).FirstOrDefault()
+            })
+            .Select(r => new
+            {
+                r.Question,
+                r.Snapshot,
+                // Mirrors QuestionRules.ModeFor: only non-authors who share approved content swap in the snapshot.
+                UseSnapshot = r.Snapshot != null && r.Question.CreatedBy != actor.Id && sharesApproved
+                    && (admin || r.Question.DepartmentId == actor.DepartmentId)
+                    && (r.Question.Status == "Draft" || r.Question.Status == "Submitted" || r.Question.Status == "Rejected")
+            })
+            .Where(r => r.UseSnapshot || admin || r.Question.CreatedBy == actor.Id
+                || r.Question.DepartmentId == actor.DepartmentId && r.Question.Status == "Approved")
+            .Where(r => !query.Mine || r.Question.CreatedBy == actor.Id)
+            .Where(r => query.AiJobId == null || r.Question.AiJobId == query.AiJobId)
+            .Where(r => query.Status == null || (r.UseSnapshot ? "Approved" : r.Question.Status) == query.Status)
+            .Where(r => query.SubjectId == null || (r.UseSnapshot ? r.Snapshot!.SubjectId : r.Question.SubjectId) == query.SubjectId)
+            .Where(r => query.TopicId == null || (r.UseSnapshot ? r.Snapshot!.TopicId : r.Question.TopicId) == query.TopicId)
+            .Where(r => query.Grade == null || (r.UseSnapshot ? r.Snapshot!.Grade : r.Question.Grade) == query.Grade)
+            .Where(r => query.Type == null || (r.UseSnapshot ? r.Snapshot!.Type : r.Question.Type) == query.Type)
+            .Where(r => query.Difficulty == null || (r.UseSnapshot ? r.Snapshot!.Difficulty : r.Question.Difficulty) == query.Difficulty);
+        var count = await rows.CountAsync(cancellationToken);
+        var page = await rows.OrderByDescending(r => r.Question.CreatedAt).ThenBy(r => r.Question.Id)
+            .Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(cancellationToken);
+        var names = await UserNamesAsync(page.SelectMany(r => new[] { (Guid?)r.Question.CreatedBy, r.Question.ReviewedBy,
+            r.UseSnapshot ? r.Snapshot!.ApprovedBy : null }), cancellationToken);
+        return new(query.Page, query.PageSize, count, (int)(((long)count + query.PageSize - 1) / query.PageSize),
+            page.Select(r => r.UseSnapshot ? SnapshotView(r.Question, r.Snapshot!, names) : View(r.Question, names)).ToArray());
     }
 
     /// <summary>Return submitted work for eligible reviewers, excluding their own questions and other departments.</summary>
@@ -35,13 +68,23 @@ public sealed class QuestionManagement(ExamMakerDbContext database, ILogger<Ques
         return await PageAsync(source.OrderBy(x => x.SubmittedAt).ThenBy(x => x.Id), query.Page, query.PageSize, cancellationToken);
     }
 
-    /// <summary>Hide inaccessible question identifiers behind the same 404 used for missing records.</summary>
-    public async Task<QuestionView> GetAsync(Guid actorId, Guid id, CancellationToken cancellationToken)
+    /// <summary>
+    /// Hide inaccessible question identifiers behind the same 404 used for missing records. Non-authors receive the
+    /// latest approved revision unless <paramref name="currentOnly"/> asks for the live row (review screens).
+    /// </summary>
+    public async Task<QuestionView> GetAsync(Guid actorId, Guid id, CancellationToken cancellationToken, bool currentOnly = false)
     {
         var actor = await ActorAsync(actorId, cancellationToken);
         var question = await ReadSource().SingleOrDefaultAsync(x => x.Id == id, cancellationToken) ?? throw Missing();
-        if (!QuestionRules.CanRead(actor, question)) throw Missing();
-        return View(question);
+        var snapshot = currentOnly ? null : await database.QuestionApprovedRevisions.AsNoTracking().Include(x => x.Approver)
+            .Where(x => x.QuestionId == id).OrderByDescending(x => x.Revision).FirstOrDefaultAsync(cancellationToken);
+        return QuestionRules.ModeFor(actor, question, snapshot is not null, currentOnly) switch
+        {
+            QuestionRules.ReadMode.Current => View(question),
+            QuestionRules.ReadMode.ApprovedSnapshot => SnapshotView(question, snapshot!,
+                new Dictionary<Guid, string> { [question.CreatedBy] = question.Creator!.FullName, [snapshot!.ApprovedBy] = snapshot.Approver!.FullName }),
+            _ => throw Missing()
+        };
     }
 
     /// <summary>Create a manual draft with catalog-derived department and immutable author/provenance fields.</summary>
@@ -120,8 +163,12 @@ public sealed class QuestionManagement(ExamMakerDbContext database, ILogger<Ques
                 await EnsureSourceChangeAllowedAsync(id, cancellationToken);
             }
             if (QuestionRules.Transition(actor, question, action, note, DateTime.UtcNow))
+            {
                 Audit(actor.Id, question, action + "Question", before,
                     action is QuestionAction.Approve or QuestionAction.Reject ? question.ReviewNote : null);
+                // Same transaction as the status change, so an approved revision is never visible without its history row.
+                if (action == QuestionAction.Approve) database.QuestionApprovedRevisions.Add(QuestionRules.SnapshotApproved(question, actor.Id));
+            }
             return question;
         }, false, cancellationToken))!;
 
@@ -150,6 +197,8 @@ public sealed class QuestionManagement(ExamMakerDbContext database, ILogger<Ques
                     note: $"Source question deleted; question={id}; revision={question.Revision}"));
             Audit(actor.Id, question, "DeleteQuestion", question.Status,
                 $"revision={question.Revision}; subject={question.SubjectId}; topic={question.TopicId}; removedCollectionLinks={affectedSets.Count}");
+            // Approved history belongs to the question (a reopened Draft/Rejected one keeps its earlier revisions); drop it first (FK RESTRICT).
+            await database.QuestionApprovedRevisions.Where(x => x.QuestionId == id).ExecuteDeleteAsync(cancellationToken);
             // Execute the restricted delete in PostgreSQL; tracked collection links must not trigger client-side cascades.
             await database.Questions.Where(x => x.Id == id).ExecuteDeleteAsync(cancellationToken);
             return null;
@@ -234,13 +283,6 @@ public sealed class QuestionManagement(ExamMakerDbContext database, ILogger<Ques
         return new(user.Id, user.CognitoSub, user.Email, user.FullName, user.Role, user.DepartmentId, null, true);
     }
 
-    /// <summary>Apply optional catalog, provenance, ownership and state filters without changing the caller's visibility scope.</summary>
-    private static IQueryable<Question> Filter(IQueryable<Question> source, QuestionQuery query) => source.Where(x =>
-        (query.Status == null || x.Status == query.Status) && (query.SubjectId == null || x.SubjectId == query.SubjectId)
-        && (query.TopicId == null || x.TopicId == query.TopicId) && (query.Grade == null || x.Grade == query.Grade)
-        && (query.Type == null || x.Type == query.Type) && (query.Difficulty == null || x.Difficulty == query.Difficulty)
-        && (query.AiJobId == null || x.AiJobId == query.AiJobId));
-
     /// <summary>Reject unsupported enum values, empty identifiers and unsafe pagination offsets before SQL execution.</summary>
     private static void ValidateQuery(QuestionQuery query)
     {
@@ -265,6 +307,28 @@ public sealed class QuestionManagement(ExamMakerDbContext database, ILogger<Ques
         q.Stem, JsonSerializer.Deserialize<JsonElement>(q.Payload), q.Explanation, q.Status, q.Revision, q.Source, q.AiJobId, q.AiOrdinal,
         q.AiVerification, q.AiVerificationNote, q.AiReviewedByAuthor, new(q.CreatedBy, q.Creator!.FullName), q.SubmittedAt,
         q.ReviewedBy is Guid reviewer ? new(reviewer, q.Reviewer!.FullName) : null, q.ReviewedAt, q.ReviewNote, q.CreatedAt, q.UpdatedAt);
+
+    /// <summary>Resolve display names for author/reviewer references in one query instead of per-row includes.</summary>
+    private async Task<Dictionary<Guid, string>> UserNamesAsync(IEnumerable<Guid?> ids, CancellationToken cancellationToken)
+    {
+        var distinct = ids.OfType<Guid>().Distinct().ToArray();
+        return await database.Users.AsNoTracking().Where(u => distinct.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
+    }
+
+    private static QuestionView View(Question q, IReadOnlyDictionary<Guid, string> names) => new(q.Id, q.SubjectId, q.TopicId, q.DepartmentId, q.Grade,
+        q.Type, q.Difficulty, q.Stem, JsonSerializer.Deserialize<JsonElement>(q.Payload), q.Explanation, q.Status, q.Revision, q.Source, q.AiJobId,
+        q.AiOrdinal, q.AiVerification, q.AiVerificationNote, q.AiReviewedByAuthor, new(q.CreatedBy, names[q.CreatedBy]), q.SubmittedAt,
+        q.ReviewedBy is Guid reviewer ? new(reviewer, names[reviewer]) : null, q.ReviewedAt, q.ReviewNote, q.CreatedAt, q.UpdatedAt);
+
+    /// <summary>
+    /// Present the latest approved revision of a question that is being edited or reviewed again. Workflow fields of the pending
+    /// round (submission, notes, AI flags) are withheld; approval implies the author review an AI question needs.
+    /// </summary>
+    private static QuestionView SnapshotView(Question q, QuestionApprovedRevision s, IReadOnlyDictionary<Guid, string> names) => new(q.Id,
+        s.SubjectId, s.TopicId, q.DepartmentId, s.Grade, s.Type, s.Difficulty, s.Stem, JsonSerializer.Deserialize<JsonElement>(s.Payload),
+        s.Explanation, "Approved", s.Revision, q.Source, q.AiJobId, q.AiOrdinal, "NotChecked", null, q.Source == "AI",
+        new(q.CreatedBy, names[q.CreatedBy]), null, new(s.ApprovedBy, names[s.ApprovedBy]), s.ApprovedAt, null, q.CreatedAt, s.ApprovedAt,
+        PendingRevision: q.Revision);
 
     /// <summary>Persist workflow history in the same transaction, including deletes without a polymorphic foreign key.</summary>
     private void Audit(Guid actorId, Question question, string action, string? from, string? note) =>
