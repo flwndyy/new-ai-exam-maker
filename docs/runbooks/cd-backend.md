@@ -52,7 +52,7 @@ Vào **GitHub Repo → Settings → Secrets and variables → Actions → Variab
 - `BACKEND_ARTIFACTS_BUCKET`: tên bucket in ra ở Bước 1 (`aem-dev-backend-artifacts-...`).
 - `AWS_BACKEND_ROLE_ARN`: ARN của role `aem-github-backend-deploy-role` (lấy trong AWS IAM Console).
 
-*(Lưu ý: giống O6/O7, không khai báo `environment:` trong job `Deploy backend` để khớp điều kiện `sub = repo:flwndyy/new-ai-exam-maker:ref:refs/heads/main` của OIDC trust policy).*
+*(Lưu ý: giống O6/O7, không khai báo `environment:` trong job `Deploy backend` để khớp điều kiện `sub = repo:flwndyy@97886384/new-ai-exam-maker@1461594199:ref:refs/heads/main` của OIDC trust policy).*
 
 ### Checklist điều kiện tiên quyết trên EC2 trước lần chạy `Deploy backend` đầu tiên trên `main`
 - Đã cài đủ 2 systemd unit `/etc/systemd/system/exammaker-api.service` và `/etc/systemd/system/exammaker-worker.service` (từ `infra/systemd/*.service.example`) kèm `/etc/exammaker/api.env` và `/etc/exammaker/worker.env` (chỉ định `ParameterStore__Path=/exammaker/dev` khớp `ParameterStoreConfiguration.cs` và `docs/runbooks/parameter-store.md` §4.1).

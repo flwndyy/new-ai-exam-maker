@@ -41,7 +41,7 @@ policy mẫu khóa thêm claim `workflow` với tên `Deploy frontend` và nhán
 `.github/workflows/deploy-frontend.yml` trên `main`. Nếu sau này O7 chuyển sang
 reusable workflow, phải thay đổi trust policy sau khi xác minh claim trong token
 thực tế. Nếu dùng GitHub Environment, phải đổi trust policy
-để cho phép claim `sub` dạng `repo:flwndyy/new-ai-exam-maker:environment:<name>`
+để cho phép claim `sub` dạng `repo:flwndyy@97886384/new-ai-exam-maker@1461594199:environment:<name>`
 và giới hạn environment đó chỉ chạy từ `main`.
 
 Trust policy bắt buộc giới hạn đồng thời:
@@ -53,6 +53,29 @@ Trust policy bắt buộc giới hạn đồng thời:
 - Workflow file: `.github/workflows/deploy-frontend.yml` trên `main`.
 
 Vì vậy pull request và branch khác không thể assume role deploy production.
+
+### Định dạng claim `sub` (immutable subject)
+
+Repository này dùng **immutable subject** của GitHub OIDC: claim `sub` chứa ID số của
+owner và repository, không chỉ tên. Token deploy từ `main` có dạng:
+
+```text
+repo:flwndyy@97886384/new-ai-exam-maker@1461594199:ref:refs/heads/main
+```
+
+Wizard **Web identity** của IAM Console sinh `sub` theo định dạng cũ
+(`repo:flwndyy/new-ai-exam-maker:ref:refs/heads/main`). Nếu giữ nguyên, AWS sẽ từ chối với lỗi
+`Not authorized to perform sts:AssumeRoleWithWebIdentity`. Lần deploy đầu ngày 29/11/2026 đã fail
+đúng vì lý do này. Sau khi tạo role, phải thay trust policy bằng file mẫu trong `infra/iam/`.
+
+Kiểm tra prefix thực tế của repository trước khi sửa trust policy:
+
+```bash
+gh api repos/flwndyy/new-ai-exam-maker/actions/oidc/customization/sub --jq .sub_claim_prefix
+```
+
+ID số không đổi khi đổi tên repository hoặc owner; nếu repository bị xóa rồi tạo lại thì ID
+mới khác và trust policy phải cập nhật theo.
 
 ## 3. Quyền của role
 
@@ -78,7 +101,7 @@ repo.
 ## 4. Kiểm tra an toàn
 
 - [ ] Provider URL và audience đúng.
-- [ ] `sub` chỉ cho phép `repo:flwndyy/new-ai-exam-maker:ref:refs/heads/main`.
+- [ ] `sub` chỉ cho phép `repo:flwndyy@97886384/new-ai-exam-maker@1461594199:ref:refs/heads/main` (định dạng immutable subject, xem mục "Định dạng claim `sub`").
 - [ ] Claim `workflow` là `Deploy frontend` và `ref` là `refs/heads/main`.
 - [ ] Không workflow nào khác trong repository được đặt tên `Deploy frontend`.
 - [ ] Workflow O7 dùng Repository Variables/Secrets và không đặt `environment:`.

@@ -31,6 +31,10 @@ EC2_TAG_NAME="${EC2_TAG_NAME:-aem-exammaker-ec2}"
 EC2_ROLE_NAME="${EC2_ROLE_NAME:-aem-exammaker-ec2-role}"
 BACKEND_ROLE_NAME="${BACKEND_ROLE_NAME:-aem-github-backend-deploy-role}"
 GITHUB_REPO="${GITHUB_REPO:-flwndyy/new-ai-exam-maker}"
+# The repository uses GitHub immutable OIDC subjects (owner@id/repo@id), so `sub` is NOT
+# "repo:<owner>/<repo>:...". Read the prefix with:
+#   gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+GITHUB_OIDC_SUB_PREFIX="${GITHUB_OIDC_SUB_PREFIX:-repo:flwndyy@97886384/new-ai-exam-maker@1461594199}"
 GITHUB_WORKFLOW_NAME="${GITHUB_WORKFLOW_NAME:-Deploy backend}"
 
 command -v aws >/dev/null 2>&1 || { echo "ERROR: aws CLI is required." >&2; exit 1; }
@@ -92,7 +96,7 @@ fi
 if [ -n "$ROLE_JSON" ]; then
   TRUST_OK="$(jq -r \
     --arg oidc "$OIDC_ARN" \
-    --arg sub "repo:${GITHUB_REPO}:ref:refs/heads/main" \
+    --arg sub "${GITHUB_OIDC_SUB_PREFIX}:ref:refs/heads/main" \
     --arg wf "$GITHUB_WORKFLOW_NAME" \
     '
       (.Role.AssumeRolePolicyDocument.Statement // []) |
