@@ -95,7 +95,9 @@ export interface paths {
          * Danh sách câu hỏi
          * @description Phạm vi nhìn thấy (context 3.2): câu `Draft`/`Rejected`/`Submitted` của chính mình; câu `Approved` cùng tổ;
          *     Admin xem tất cả. Sắp xếp `createdAt` giảm dần.
-         *     Dùng `mine=true` cho "Ngân hàng của tôi".
+         *     Dùng `mine=true` cho "Ngân hàng của tôi" (chỉ dòng hiện tại của chính mình).
+         *     Câu của người khác mà đang sửa/chờ duyệt sau khi từng được duyệt hiện bằng **bản duyệt gần nhất** (xem `GET /questions/{id}`,
+         *     `pendingRevision`); bộ lọc `status`/`subjectId`/`topicId`/`grade`/`type`/`difficulty` áp lên giá trị hiển thị.
          */
         get: operations["listQuestions"];
         put?: never;
@@ -123,7 +125,12 @@ export interface paths {
         };
         /**
          * Chi tiết câu hỏi
-         * @description Tác giả xem câu của mình; câu Approved dùng chung trong tổ; Head được xem Submitted cùng tổ để duyệt; Admin xem tất cả. Ngoài phạm vi hoặc không tồn tại trả 404.
+         * @description Tác giả xem dòng hiện tại của câu mình. Với người khác (cùng tổ hoặc Admin), mặc định (`view=latestApproved`) trả **bản đã duyệt gần nhất**:
+         *     câu `Approved` trả dòng hiện tại; câu đang `Draft`/`Submitted`/`Rejected` mà từng được duyệt trả bản chụp đã duyệt
+         *     (`status=Approved`, `revision` là revision đã duyệt, `pendingRevision` là revision đang soạn/chờ duyệt).
+         *     Câu `Archived` hoặc chưa từng được duyệt áp quy tắc cũ: Head xem `Submitted` cùng tổ để duyệt, Admin xem tất cả.
+         *     `view=current` trả dòng hiện tại theo quy tắc cũ — màn duyệt dùng để đọc đúng nội dung đang `Submitted`.
+         *     Ngoài phạm vi hoặc không tồn tại trả 404.
          */
         get: operations["getQuestion"];
         /**
@@ -306,7 +313,9 @@ export interface paths {
         };
         /**
          * Hàng đợi duyệt phiên bản đề
-         * @description Cùng quy tắc với `/review/questions`, áp cho phiên bản đề `Submitted`. Sắp xếp `submittedAt` tăng dần.
+         * @description Mặc định (`status=Submitted`) cùng quy tắc với `/review/questions`, áp cho phiên bản đề `Submitted`, sắp xếp `submittedAt` tăng dần.
+         *     `status=Approved` là hàng đợi chờ xuất bản, **chỉ Admin** (vai trò khác trả 403): mọi phiên bản `Approved` Admin đọc được,
+         *     không loại trừ đề do mình tạo, sắp xếp `reviewedAt` tăng dần rồi `id`.
          */
         get: operations["listReviewExamVersions"];
         put?: never;
@@ -1268,8 +1277,13 @@ export interface components {
             payload: components["schemas"]["QuestionPayload"];
             explanation?: string | null;
             status: components["schemas"]["QuestionStatus"];
-            /** @description Tăng khi sửa nội dung câu `Approved`. */
+            /** @description Tăng khi sửa nội dung câu `Approved`. Khi `pendingRevision` khác null, đây là revision của bản đã duyệt đang hiển thị. */
             revision: number;
+            /**
+             * @description Khác null khi nội dung trả về là bản đã duyệt gần nhất còn tác giả đang sửa hoặc chờ duyệt bản mới (revision hiện tại bằng giá trị này).
+             *     Câu có `pendingRevision` không thêm được vào đề.
+             */
+            pendingRevision?: number | null;
             source: components["schemas"]["QuestionSource"];
             /** Format: uuid */
             aiJobId?: string | null;
@@ -2005,7 +2019,9 @@ export interface operations {
     };
     getQuestion: {
         parameters: {
-            query?: never;
+            query?: {
+                view?: "latestApproved" | "current";
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -2023,6 +2039,7 @@ export interface operations {
                     "application/json": components["schemas"]["Question"];
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };
@@ -2239,6 +2256,7 @@ export interface operations {
                 /** @description Số phần tử mỗi trang. */
                 pageSize?: components["parameters"]["PageSize"];
                 subjectId?: string;
+                status?: "Submitted" | "Approved";
             };
             header?: never;
             path?: never;

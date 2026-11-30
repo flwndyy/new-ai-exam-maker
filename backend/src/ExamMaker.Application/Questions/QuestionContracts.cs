@@ -23,7 +23,7 @@ public sealed record QuestionView(Guid Id, Guid SubjectId, Guid TopicId, Guid De
     string Status, int Revision, string Source, Guid? AiJobId, int? AiOrdinal,
     string AiVerification, string? AiVerificationNote, bool AiReviewedByAuthor,
     QuestionUser CreatedBy, DateTime? SubmittedAt, QuestionUser? ReviewedBy, DateTime? ReviewedAt,
-    string? ReviewNote, DateTime CreatedAt, DateTime UpdatedAt);
+    string? ReviewNote, DateTime CreatedAt, DateTime UpdatedAt, int? PendingRevision = null);
 public sealed record QuestionPage(int Page, int PageSize, int TotalItems, int TotalPages, IReadOnlyList<QuestionView> Items);
 
 public enum QuestionAction { Submit, Withdraw, Approve, Reject, Archive, MarkReviewed }
@@ -42,7 +42,8 @@ public interface IQuestionManagement
 {
     Task<QuestionPage> ListAsync(Guid actorId, QuestionQuery query, CancellationToken cancellationToken);
     Task<QuestionPage> ReviewQueueAsync(Guid actorId, QuestionReviewQuery query, CancellationToken cancellationToken);
-    Task<QuestionView> GetAsync(Guid actorId, Guid id, CancellationToken cancellationToken);
+    /// <param name="currentOnly">Read the live row (review screens) instead of the latest approved revision shown to non-authors.</param>
+    Task<QuestionView> GetAsync(Guid actorId, Guid id, CancellationToken cancellationToken, bool currentOnly = false);
     Task<QuestionView> CreateAsync(Guid actorId, QuestionInput input, CancellationToken cancellationToken);
     Task<QuestionView> UpdateAsync(Guid actorId, Guid id, QuestionInput input, CancellationToken cancellationToken);
     Task<QuestionView> TransitionAsync(Guid actorId, Guid id, QuestionAction action, string? note, CancellationToken cancellationToken,

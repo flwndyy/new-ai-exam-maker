@@ -18,6 +18,41 @@ public static class QuestionRules
          (actor.Role is Roles.Teacher or Roles.Head && question.Status == "Approved"
           || actor.Role == Roles.Head && question.Status == "Submitted"));
 
+    /// <summary>Which representation of a question a reader receives.</summary>
+    public enum ReadMode { None, Current, ApprovedSnapshot }
+
+    /// <summary>
+    /// Choose between the live row and the latest approved snapshot (context 4.2, C1). Authors always get their live row;
+    /// everyone else who may see approved content keeps the last approved revision while a newer one is edited or reviewed.
+    /// Archived questions never fall back to history, and <paramref name="currentOnly"/> restores the plain <see cref="CanRead"/> rule.
+    /// </summary>
+    public static ReadMode ModeFor(AuthenticatedUser actor, Question question, bool hasApprovedRevision, bool currentOnly)
+    {
+        var current = CanRead(actor, question) ? ReadMode.Current : ReadMode.None;
+        if (currentOnly || !actor.IsActive || AccessRules.IsOwner(actor, Resource(question))) return current;
+        var sharesApproved = actor.Role == Roles.Admin
+            || actor.Role is Roles.Teacher or Roles.Head && actor.DepartmentId == question.DepartmentId;
+        return hasApprovedRevision && sharesApproved && question.Status is "Draft" or "Submitted" or "Rejected"
+            ? ReadMode.ApprovedSnapshot : current;
+    }
+
+    /// <summary>Copy the content that was just approved into its history row.</summary>
+    public static QuestionApprovedRevision SnapshotApproved(Question question, Guid approvedBy) => new()
+    {
+        QuestionId = question.Id,
+        Revision = question.Revision,
+        SubjectId = question.SubjectId,
+        TopicId = question.TopicId,
+        Grade = question.Grade,
+        Type = question.Type,
+        Difficulty = question.Difficulty,
+        Stem = question.Stem,
+        Payload = question.Payload,
+        Explanation = question.Explanation,
+        ApprovedBy = approvedBy,
+        ApprovedAt = question.ReviewedAt ?? question.UpdatedAt
+    };
+
     /// <summary>Reject missing or malformed content before checking database catalog relationships.</summary>
     public static QuestionInput Validate(QuestionInput input)
     {

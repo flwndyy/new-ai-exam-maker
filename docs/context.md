@@ -1,6 +1,6 @@
 # AI Exam Maker — Project Context
 
-> **Phiên bản 0.27** — làm rõ state machine, phân quyền, API, dữ liệu và xác thực CI/CD (xem "Lịch sử thay đổi" cuối file). File này là ngữ cảnh chung của dự án (cho cả team và các AI coding agent). Khi đổi quyết định kiến trúc/nghiệp vụ, **sửa file này trước rồi mới code**.
+> **Phiên bản 0.28** — làm rõ state machine, phân quyền, API, dữ liệu và xác thực CI/CD (xem "Lịch sử thay đổi" cuối file). File này là ngữ cảnh chung của dự án (cho cả team và các AI coding agent). Khi đổi quyết định kiến trúc/nghiệp vụ, **sửa file này trước rồi mới code**.
 > Mục đánh dấu **[GIẢ ĐỊNH]** là chỗ đang tạm chốt, cần team xác nhận (xem mục 14). Các quyết định đã chốt nằm ở cuối mục 14.
 
 ---
@@ -260,6 +260,16 @@ Draft ──submit──→ Submitted ──approve──→ Approved ──arch
 - Submit xóa quyết định cũ và đặt submittedAt; withdraw xóa submittedAt và quyết định. Approve/reject ghi reviewer/reviewedAt, chỉ hai action này dùng ReviewNote trong audit; reject bắt buộc note. Admin/head không tự duyệt (403 SelfReview). Mọi thay đổi cùng audit dùng UTC; câu mới có createdAt = updatedAt.
 - AI phải mark-reviewed trước submit. Retry mark-reviewed đã true là no-op sau kiểm quyền/trạng thái, không đổi updatedAt hoặc ghi audit. Schema QuestionApproveRequest/QuestionRejectRequest từ chối field thừa, độc lập với contract exam-version A7; submit/approve khai báo cả response 400 ValidationFailed.
 
+#### Chi tiết triển khai C1 — bản duyệt gần nhất của câu hỏi
+
+Mục tiêu: khi tác giả sửa một câu đã `Approved` (về `Draft`, `revision`+1) hoặc câu đang `Submitted`/`Rejected` sau khi từng được duyệt, người khác trong tổ vẫn xem được **bản đã duyệt gần nhất** thay vì mất câu khỏi ngân hàng.
+
+- **Lưu lịch sử**: bảng `question_approved_revisions` giữ bản chụp mỗi lần `Approve`: `question_id` (FK RESTRICT), `revision` (PK ghép `(question_id, revision)`; một revision được duyệt tối đa một lần), `subject_id`, `topic_id`, `grade`, `type`, `difficulty`, `stem`, `payload` (jsonb), `explanation`, `approved_by` (FK RESTRICT tới `users`), `approved_at`. `subject_id`/`topic_id` là giá trị tại thời điểm duyệt, không có FK. Bản chụp được thêm trong **cùng transaction** với chuyển trạng thái `Approve`. Migration backfill một dòng cho mỗi câu đang `Approved` (bản duyệt gần nhất duy nhất đang biết); câu đang sửa lại trước migration không có lịch sử. Xóa câu (Draft/Rejected, mục 4.2) xóa luôn lịch sử trong cùng transaction.
+- **Quy tắc đọc "bản hiệu lực"** (`GET /questions`, `GET /questions/{id}` mặc định `view=latestApproved`): tác giả luôn thấy dòng hiện tại của mình. Người khác đọc được câu (cùng tổ hoặc Admin): câu `Approved` → dòng hiện tại; câu đang `Draft`/`Submitted`/`Rejected` mà có lịch sử → **bản duyệt gần nhất** từ bản chụp (`status` trả `Approved`, `revision` = revision đã duyệt, `pendingRevision` = revision hiện tại, `updatedAt` = thời điểm duyệt, `reviewedBy/At` = người/lúc duyệt, `submittedAt`/`reviewNote` null, `aiVerification` `NotChecked`); câu `Archived` hoặc không có lịch sử → áp quy tắc `CanRead` cũ (không resurrect câu đã lưu trữ). `view=current` trả dòng hiện tại theo `CanRead` — màn duyệt của Head/Admin bắt buộc dùng để đọc nội dung đang `Submitted`.
+- **Danh sách** áp cùng quy tắc: bộ lọc `status`/`subjectId`/`topicId`/`grade`/`type`/`difficulty` áp lên giá trị hiệu lực (bản chụp có `status=Approved`); `mine=true` chỉ dòng hiện tại của chính mình. Mỗi câu xuất hiện đúng một lần.
+- **Ghép đề không đổi**: câu có `pendingRevision` không được thêm vào đề (A7 vẫn yêu cầu nguồn đang `Approved`, đúng revision); giao diện khóa nút "Thêm" và nêu lý do. Phiên bản đề đã `Submitted` trở đi không đọc bản chụp này (mục 4.3).
+- **Không đổi** quyền ghi, state machine và ma trận 3.2 cho thao tác; chỉ thêm đường đọc. Bảng lịch sử không có API ghi.
+
 ### 4.3 Đề thi: phiên bản & snapshot
 
 `Exam` là "danh tính" của đề; nội dung và trạng thái nằm ở **`ExamVersion`**.
@@ -293,6 +303,7 @@ Draft ──submit──→ Submitted ──approve──→ Approved ──publ
 - Quyền/trạng thái được kiểm trước token duyệt, kể cả body rỗng; submittedAt bắt buộc trong service, so UTC mili giây và mỗi lượt submit tăng tối thiểu 1ms. UpdatedAt tăng theo micro giây; mọi thay đổi và audit nằm trong cùng transaction. Approve/reject cấm tự duyệt, reject cần note. Withdraw xóa snapshot/hash/quyết định sau khi mở Draft; Rejected dùng nội dung nguồn hiện tại trong phạm vi quyền xem và chụp lại ở lần submit sau. Archive Rejected giữ dữ liệu hiện có theo A2 và khóa nội dung như các bản Archived khác.
 - Publish/unpublish chỉ admin; từ Approved/Published tương ứng, giữ snapshot/hash và metadata lịch sử publish; bản Published khác trong cùng đề gây 409 PublishedVersionExists. Archive chỉ Approved/Rejected, tác giả/head cùng tổ/admin, không khôi phục. Không thay đổi schema A2.
 - Danh sách và chi tiết đề (`Exam`) trả thêm `latestVersionId`, `latestVersionStatus` (phiên bản có `versionNo` lớn nhất trong số phiên bản người xem đọc được) và `publishedVersionNo` (số của phiên bản `Published` người xem đọc được, `null` nếu không có). Các trường này tính trên cùng tập phiên bản với `latestVersionNo` và `publishedVersionId` nên không lộ phiên bản riêng tư; chỉ thêm trường đọc, không đổi schema DB hay quyền.
+- **Hàng đợi chờ xuất bản** (`GET /review/exam-versions?status=Approved`): chỉ Admin (Head/Teacher nhận 403); trả mọi phiên bản `Approved` Admin đọc được, không loại trừ đề do mình tạo (Admin không tạo nội dung), sắp `reviewedAt` tăng dần rồi `id`. Giá trị `status` khác `Submitted`/`Approved` trả 400 `errors[status]`. Không có `status` thì giữ hành vi cũ (`Submitted`). Lý do: sau khi Head duyệt, phiên bản rời hàng đợi `Submitted` nên Admin không còn lối vào để Publish. Giao diện: tab "Đề thi chờ xuất bản" ở `/review/` (chỉ Admin; Head mở `?tab=publish` vẫn rơi về tab câu hỏi, không gọi API) và nhóm "Đề chờ xuất bản" ở trang chủ Admin, mỗi dòng mở `/review/exam/?id=` có nút "Xuất bản".
 
 ### 4.4 Xuất đề
 
@@ -458,6 +469,7 @@ Cấu trúc repo (monorepo):
   - unique `(ai_job_id, ai_ordinal)` chống ghi trùng khi worker chạy lại
   - `difficulty`: `Recognition`, `Understanding`, `Application`, `HighApplication`
   - CHECK: `type` thuộc enum; `payload` không null; Application kiểm tra sâu bằng các hàm thuần theo từng dạng (QuestionRules/QuestionPayloadRules), không dùng FluentValidation. MVC chỉ kiểm binding/DataAnnotations, chuẩn hóa key lỗi theo tên JSON camelCase.
+- **question_approved_revisions**: bản chụp nội dung mỗi lần câu được duyệt, PK `(question_id, revision)` (chi tiết ở "Chi tiết triển khai C1", mục 4.2)
 - **question_sets** + **question_set_items**: bộ câu hỏi của giáo viên
 - **exams**: id, title, subject_id, grade, department_id, created_by
 - **exam_versions**: id, exam_id, **version_no**, status, duration_minutes, total_points, content_hash, submitted_at, reviewed_by, reviewed_at, review_note, published_by, published_at · unique `(exam_id, version_no)`; partial unique index: tối đa 1 version `Published` / exam
@@ -512,7 +524,7 @@ Cấu trúc repo (monorepo):
 | Me                                       | `GET /me`                                                                                                                                                                                                                                        |
 | Catalog (mọi role đã đăng nhập, chỉ đọc) | `GET /departments`, `GET /subjects`, `GET /topics?subjectId=&grade=`                                                                                                                                                                             |
 | Questions                                | `GET/POST /questions` (lọc `status`, `subjectId`, `topicId`, `mine`), `GET/PUT/DELETE /questions/{id}`, `POST /questions/{id}/submit`, `/withdraw`, `/approve`, `/reject`, `/archive`, `/mark-reviewed`                                          |
-| Review queue                             | `GET /review/questions`, `GET /review/exam-versions` (mục `Submitted` trong tổ của Head / tất cả với Admin, loại trừ mục do chính người xem tạo)                                                                                                 |
+| Review queue                             | `GET /review/questions`, `GET /review/exam-versions?status=` (mặc định `Submitted`: trong tổ của Head / tất cả với Admin, loại trừ mục do chính người xem tạo; `Approved` chỉ Admin, là hàng đợi chờ xuất bản)                                                                                                 |
 | Question sets                            | CRUD `/question-sets`, `POST /question-sets/{id}/items`, `DELETE /question-sets/{id}/items/{questionId}`                                                                                                                                         |
 | AI                                       | `POST /ai/generate` → `jobId`, `GET /ai/jobs/{id}`, `GET /ai/jobs`, `GET /ai/quota`                                                                                                                                                              |
 | Exams                                    | `GET/POST /exams`, `GET/PUT /exams/{id}` (metadata)                                                                                                                                                                                              |
@@ -558,7 +570,7 @@ Quy ước: lỗi `application/problem+json`; phân trang `page/pageSize`; UTC I
 
 - **Không đổi backend**: frontend dùng các endpoint A7 (`/exams`, `/exams/{id}`, `/exams/{id}/versions`, `/exam-versions/{vid}` cùng `submit`/`withdraw`/`archive`). Thiết kế: `docs/superpowers/specs/2026-11-23-b9-exam-composer-design.md`.
 - **Trang**: `/exams/` (mọi role; lọc môn/khối, "Chỉ đề của tôi"; teacher/head có tổ được "Tạo đề" — chỉ môn trong tổ mình, tạo xong mở bản v1) và `/exams/view/?id=<examId>&vid=<versionId>`. Menu "Đề thi" cho mọi role đã đăng nhập.
-- **Phiên bản mặc định**: `vid` trên URL nếu thuộc đề; nếu không thì bản `Draft`/`Rejected` mới nhất, nếu không có thì bản mới nhất.
+- **Phiên bản mặc định** (khi URL không có `vid` hợp lệ): `vid` trên URL nếu thuộc đề; nếu không thì **tác giả** vào bản `Draft`/`Rejected` mới nhất (để soạn tiếp), còn **người khác** (và tác giả khi không có bản đang soạn) vào bản `Approved`/`Published` được duyệt gần nhất (`reviewedAt` lớn nhất, hòa thì `versionNo` lớn hơn); không có bản nào được duyệt thì bản mới nhất.
 - **Quyền trên UI**: chỉ tác giả (teacher/head) sửa được, và chỉ khi phiên bản `Draft`/`Rejected`; người khác/trạng thái khác xem chỉ đọc. Đọc phiên bản trả 403 → thông báo chỉ được xem bản đề học sinh (B10). Admin không thấy nút tạo/sửa; archive ở màn này chỉ cho tác giả (head/admin dùng màn duyệt A10).
 - **Màn soạn**: hai cột (xếp chồng dưới mốc `lg`) — câu trong đề (↑ ↓ ✕, điểm) và ngân hàng (`GET /questions` khóa môn/khối của đề, lọc chương/dạng/mức độ/của tôi). Nút "Thêm" chỉ cho câu của mình chưa `Archived` hoặc câu `Approved`; câu chưa duyệt có nhãn "Phải được duyệt trước khi gửi đề". Câu mới mặc định 1 điểm; "Chia đều 10 điểm" lấy 2 chữ số thập phân, phần dư dồn vào câu cuối.
 - **Điểm**: giữ dạng chuỗi trong form (nhận dấu phẩy), cộng/chia bằng số nguyên lớn, không dùng float; chỉ chuyển sang số khi gửi `PUT`. Ràng buộc khớp API: thời gian 1–600 phút, tối đa 200 câu, không trùng câu, điểm > 0.
@@ -708,6 +720,10 @@ Tất cả các điểm nghiệp vụ và điểm AWS đã chốt (xem bên dư�
 ---
 
 ## Lịch sử thay đổi
+
+**0.28 — 30/11/2026**
+- Admin có lối vào để xuất bản: `GET /review/exam-versions` nhận `status=Approved` (chỉ Admin); `/review/` có thêm tab "Đề thi chờ xuất bản" (chỉ Admin, `?tab=publish`) và trang chủ của Admin có nhóm "Đề chờ xuất bản" (mục 4.3 A7, 9.1).
+- Xem câu hỏi luôn là bản duyệt gần nhất với người không phải tác giả: thêm bảng `question_approved_revisions` (backfill từ câu đang `Approved`), `pendingRevision` trên `Question`, `GET /questions/{id}?view=current` cho màn duyệt (mục 4.2 C1, 8.1). Xem đề: phiên bản mặc định là bản duyệt gần nhất, trừ tác giả đang có bản soạn dở (mục 9.2 B9).
 
 **0.27 — 28/11/2026**
 - Bỏ CloudFront và Route 53 (chốt 27/11/2026): trình duyệt gọi thẳng Nginx trên EC2 qua `app.<domain>`. Viết lại mục 5.1–5.3 (Nginx phục vụ frontend, proxy `/api/*`, ghi đè `X-Forwarded-For`, security/cache header thay CloudFront), cập nhật 5.2, 5.4, 6 (bỏ dòng CloudFront/Route 53, tổng $156.30), 9.2, 10, 11 (snapshot RDS tay trước merge có migration), 13, 14. `infra/nginx/exammaker.conf.example` viết lại cho `app.<domain>`, bỏ `origin-secret.conf.example`; runbook O5 và phần `Origin/VerifySecret` đánh dấu không còn dùng.

@@ -9,6 +9,8 @@ using ExamMaker.Domain.Users;
 using ExamMaker.Infrastructure.Persistence;
 using ExamMaker.Infrastructure.Questions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ExamMaker.Infrastructure.Tests;
@@ -211,6 +213,144 @@ public sealed class QuestionManagementTests : IAsyncLifetime
         Assert.Equal(403, (await Assert.ThrowsAsync<QuestionException>(() => service.ReviewQueueAsync(owner, new(), default))).StatusCode);
         Assert.Empty((await service.ListAsync(owner, new(Page: 2, PageSize: 100), default)).Items);
         Assert.Equal(400, (await Assert.ThrowsAsync<QuestionException>(() => service.ListAsync(owner, new(Status: "Unknown"), default))).StatusCode);
+    }
+
+    private async Task<QuestionView> UpdateAsync(Guid actor, Guid id, string stem)
+    {
+        await using var db = fixture.CreateContext();
+        return await Service(db).UpdateAsync(actor, id, Input(stem), default);
+    }
+
+    private async Task<QuestionView> ReadAsync(Guid actor, Guid id, bool currentOnly = false)
+    {
+        await using var db = fixture.CreateContext();
+        return await Service(db).GetAsync(actor, id, default, currentOnly);
+    }
+
+    private async Task<QuestionPage> ListAsync(Guid actor, QuestionQuery query)
+    {
+        await using var db = fixture.CreateContext();
+        return await Service(db).ListAsync(actor, query, default);
+    }
+
+    [PostgresFact]
+    // Other users keep reading the latest approved content while the author edits, resubmits or waits for review (context 4.2, C1).
+    public async Task Others_read_latest_approved_revision_while_author_edits_and_resubmits()
+    {
+        await SeedAsync();
+        var created = await CreateAsync();
+        await ActAsync(owner, created.Id, QuestionAction.Submit);
+        await ActAsync(head, created.Id, QuestionAction.Approve);
+        await using (var db = fixture.CreateContext())
+        {
+            var snapshot = await db.QuestionApprovedRevisions.AsNoTracking().SingleAsync(x => x.QuestionId == created.Id);
+            Assert.Equal((1, "Synthetic question", head), (snapshot.Revision, snapshot.Stem, snapshot.ApprovedBy));
+        }
+
+        // Reopen: the author sees the draft, everyone else keeps the approved revision 1.
+        var reopened = await UpdateAsync(owner, created.Id, "Edited stem");
+        Assert.Equal(("Draft", 2), (reopened.Status, reopened.Revision));
+        foreach (var viewer in new[] { otherHead, head, admin })
+        {
+            var seen = await ReadAsync(viewer, created.Id);
+            Assert.Equal(("Approved", 1, "Synthetic question", 2), (seen.Status, seen.Revision, seen.Stem, seen.PendingRevision));
+            Assert.Null(seen.SubmittedAt);
+        }
+        var own = await ReadAsync(owner, created.Id);
+        Assert.Equal(("Draft", "Edited stem"), (own.Status, own.Stem)); Assert.Null(own.PendingRevision);
+        Assert.Equal("Edited stem", (await ReadAsync(admin, created.Id, currentOnly: true)).Stem);
+        Assert.Equal(404, (await Assert.ThrowsAsync<QuestionException>(() => ReadAsync(otherHead, created.Id, currentOnly: true))).StatusCode);
+        Assert.Equal(404, (await Assert.ThrowsAsync<QuestionException>(() => ReadAsync(outsider, created.Id))).StatusCode);
+
+        // Lists follow the same rule, once per question, with filters applied to the displayed values.
+        var shared = Assert.Single((await ListAsync(otherHead, new())).Items);
+        Assert.Equal(("Approved", "Synthetic question", 2), (shared.Status, shared.Stem, shared.PendingRevision));
+        Assert.Single((await ListAsync(otherHead, new(Status: "Approved"))).Items);
+        Assert.Empty((await ListAsync(otherHead, new(Status: "Draft"))).Items);
+        Assert.Empty((await ListAsync(otherHead, new(Mine: true))).Items);
+        Assert.Equal("Edited stem", Assert.Single((await ListAsync(owner, new())).Items).Stem);
+        Assert.Equal("Edited stem", Assert.Single((await ListAsync(owner, new(Status: "Draft"))).Items).Stem);
+        Assert.Equal("Synthetic question", Assert.Single((await ListAsync(admin, new())).Items).Stem);
+        Assert.Empty((await ListAsync(outsider, new())).Items);
+
+        // Submitted: still the approved text for others, but reviewers read the current round with view=current.
+        await ActAsync(owner, created.Id, QuestionAction.Submit);
+        Assert.Equal(("Approved", "Synthetic question"), ((await ReadAsync(otherHead, created.Id)).Status, (await ReadAsync(otherHead, created.Id)).Stem));
+        var review = await ReadAsync(otherHead, created.Id, currentOnly: true);
+        Assert.Equal(("Submitted", "Edited stem", 2), (review.Status, review.Stem, review.Revision));
+        Assert.Equal(created.Id, Assert.Single((await Service(fixture.CreateContext()).ReviewQueueAsync(otherHead, new(), default)).Items).Id);
+
+        // Approving revision 2 replaces what everyone sees and keeps revision 1 in the history.
+        await ActAsync(head, created.Id, QuestionAction.Approve);
+        var approved = await ReadAsync(otherHead, created.Id);
+        Assert.Equal(("Approved", 2, "Edited stem"), (approved.Status, approved.Revision, approved.Stem)); Assert.Null(approved.PendingRevision);
+        await using (var db = fixture.CreateContext())
+        {
+            var revisions = await db.QuestionApprovedRevisions.Where(x => x.QuestionId == created.Id).OrderBy(x => x.Revision).Select(x => x.Revision).ToArrayAsync();
+            Assert.Equal(new[] { 1, 2 }, revisions);
+        }
+
+        // Archiving ends sharing: history must not resurrect an archived question.
+        await using (var db = fixture.CreateContext())
+            await Service(db).TransitionAsync(owner, created.Id, QuestionAction.Archive, null, default);
+        Assert.Equal(404, (await Assert.ThrowsAsync<QuestionException>(() => ReadAsync(otherHead, created.Id))).StatusCode);
+        Assert.Equal("Archived", (await ReadAsync(admin, created.Id)).Status);
+        Assert.Empty((await ListAsync(otherHead, new())).Items);
+    }
+
+    [PostgresFact]
+    // Upgrading keeps today's approved questions readable: one history row each, none for other states or unknown reviewers.
+    public async Task Migration_backfills_one_approved_revision_per_approved_question()
+    {
+        await using var db = fixture.CreateContext();
+        await db.GetService<IMigrator>().MigrateAsync("20261123033811_AddAiJobLastEnqueuedAt");
+        Guid reviewer = Guid.NewGuid(), author = Guid.NewGuid(), approved = Guid.NewGuid(), noReviewer = Guid.NewGuid(), draft = Guid.NewGuid();
+        var at = new DateTime(2026, 11, 20, 9, 0, 0, DateTimeKind.Utc);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO users (id, cognito_sub, email, full_name, role, department_id, is_active, created_at) VALUES
+                ({reviewer}, {"sub-" + reviewer}, {reviewer + "@example.invalid"}, 'Backfill head', 'head', {Department}, true, {at}),
+                ({author}, {"sub-" + author}, {author + "@example.invalid"}, 'Backfill teacher', 'teacher', {Department}, true, {at});
+            INSERT INTO questions (id, subject_id, topic_id, grade, department_id, created_by, type, difficulty, stem, payload, status, revision, source,
+                                   ai_verification, ai_reviewed_by_author, reviewed_by, reviewed_at, created_at, updated_at) VALUES
+                ({approved}, {Subject}, {Topic}, 10, {Department}, {author}, 'MultipleChoice', 'Recognition', 'Approved before upgrade', {Payload}::jsonb, 'Approved', 3, 'Manual',
+                 'NotChecked', false, {reviewer}, {at.AddHours(1)}, {at}, {at}),
+                ({noReviewer}, {Subject}, {Topic}, 10, {Department}, {author}, 'MultipleChoice', 'Recognition', 'Approved without reviewer', {Payload}::jsonb, 'Approved', 1, 'Manual',
+                 'NotChecked', false, NULL, NULL, {at}, {at}),
+                ({draft}, {Subject}, {Topic}, 10, {Department}, {author}, 'MultipleChoice', 'Recognition', 'Draft before upgrade', {Payload}::jsonb, 'Draft', 1, 'Manual',
+                 'NotChecked', false, NULL, NULL, {at}, {at});
+            """);
+        await db.Database.MigrateAsync();
+
+        var rows = await db.QuestionApprovedRevisions.AsNoTracking().ToListAsync();
+        var row = Assert.Single(rows);
+        Assert.Equal((approved, 3, "Approved before upgrade", reviewer, at.AddHours(1)), (row.QuestionId, row.Revision, row.Stem, row.ApprovedBy, row.ApprovedAt));
+    }
+
+    [PostgresFact]
+    // Questions never approved behave exactly as before: no snapshot, no leak of drafts.
+    public async Task Never_approved_questions_stay_private_to_author_and_admin()
+    {
+        await SeedAsync();
+        var draft = await CreateAsync();
+        Assert.Equal(404, (await Assert.ThrowsAsync<QuestionException>(() => ReadAsync(otherHead, draft.Id))).StatusCode);
+        Assert.Equal("Draft", (await ReadAsync(admin, draft.Id)).Status);
+        Assert.Empty((await ListAsync(otherHead, new())).Items);
+        Assert.Single((await ListAsync(admin, new())).Items);
+    }
+
+    [PostgresFact]
+    // Deleting a reopened question removes its approved history in the same transaction.
+    public async Task Deleting_a_reopened_question_removes_its_approved_history()
+    {
+        await SeedAsync();
+        var created = await CreateAsync();
+        await ActAsync(owner, created.Id, QuestionAction.Submit);
+        await ActAsync(head, created.Id, QuestionAction.Approve);
+        await UpdateAsync(owner, created.Id, "Edited stem");
+        await using (var db = fixture.CreateContext()) await Service(db).DeleteAsync(owner, created.Id, default);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(0, await verify.QuestionApprovedRevisions.CountAsync());
+        Assert.Equal(0, await verify.Questions.CountAsync());
     }
 
     [PostgresFact]

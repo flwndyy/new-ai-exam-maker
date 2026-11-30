@@ -14,8 +14,8 @@ function q(status: Question["status"], createdBy: string): Question {
   return { id: "q", status, createdBy: { id: createdBy, fullName: "X" } } as unknown as Question;
 }
 
-function v(id: string, status: ExamVersionStatus): ExamVersionSummary {
-  return { id, status } as unknown as ExamVersionSummary;
+function v(id: string, status: ExamVersionStatus, reviewedAt: string | null = null): ExamVersionSummary {
+  return { id, status, reviewedAt } as unknown as ExamVersionSummary;
 }
 
 describe("isSelectable", () => {
@@ -28,6 +28,12 @@ describe("isSelectable", () => {
   it("allows other people's questions only when approved", () => {
     expect(isSelectable(q("Approved", "other"), ME)).toBe(true);
     expect(isSelectable(q("Submitted", "other"), ME)).toBe(false);
+  });
+
+  it("refuses an approved revision whose author is editing a newer one", () => {
+    const shown = { ...q("Approved", "other"), pendingRevision: 2 } as Question;
+    expect(isSelectable(shown, ME)).toBe(false);
+    expect(isSelectable({ ...q("Approved", "other"), pendingRevision: null } as Question, ME)).toBe(true);
   });
 });
 
@@ -50,22 +56,42 @@ describe("hasRevisionDrift", () => {
 });
 
 describe("pickDefaultVersionId", () => {
-  const versions = [v("v3", "Approved"), v("v2", "Rejected"), v("v1", "Archived")];
+  const versions = [v("v3", "Approved", "2026-11-03T00:00:00Z"), v("v2", "Rejected"), v("v1", "Archived")];
 
   it("uses the requested version when it belongs to the exam", () => {
-    expect(pickDefaultVersionId(versions, "v1")).toBe("v1");
+    expect(pickDefaultVersionId(versions, "v1", true)).toBe("v1");
+    expect(pickDefaultVersionId(versions, "v1", false)).toBe("v1");
   });
 
-  it("falls back to the newest editable version for a foreign request", () => {
-    expect(pickDefaultVersionId(versions, "elsewhere")).toBe("v2");
+  it("sends the author to the newest editable version for a foreign request", () => {
+    expect(pickDefaultVersionId(versions, "elsewhere", true)).toBe("v2");
   });
 
-  it("uses the newest version when none is editable", () => {
-    expect(pickDefaultVersionId([v("v2", "Published"), v("v1", "Archived")], null)).toBe("v2");
+  it("sends everyone else to the most recently approved version, not the newer editable one", () => {
+    expect(pickDefaultVersionId(versions, null, false)).toBe("v3");
+    expect(pickDefaultVersionId([v("v4", "Submitted"), v("v3", "Draft"), v("v2", "Published", "2026-11-02T00:00:00Z")], null, false)).toBe("v2");
+  });
+
+  it("picks the latest review time among approved and published versions", () => {
+    const list = [v("v3", "Published", "2026-11-01T00:00:00Z"), v("v2", "Approved", "2026-11-05T00:00:00Z")];
+    expect(pickDefaultVersionId(list, null, false)).toBe("v2");
+  });
+
+  it("falls back to the newest version number when approval times tie or are missing", () => {
+    expect(pickDefaultVersionId([v("v2", "Approved"), v("v1", "Approved")], null, false)).toBe("v2");
+  });
+
+  it("lets the author without a working version see the latest approved one", () => {
+    expect(pickDefaultVersionId([v("v3", "Submitted"), v("v2", "Approved", "2026-11-02T00:00:00Z"), v("v1", "Archived")], null, true)).toBe("v2");
+  });
+
+  it("uses the newest version when nothing was approved", () => {
+    expect(pickDefaultVersionId([v("v2", "Submitted"), v("v1", "Archived")], null, false)).toBe("v2");
+    expect(pickDefaultVersionId([v("v2", "Published"), v("v1", "Archived")], null, true)).toBe("v2");
   });
 
   it("returns undefined without versions", () => {
-    expect(pickDefaultVersionId([], null)).toBeUndefined();
+    expect(pickDefaultVersionId([], null, false)).toBeUndefined();
   });
 });
 

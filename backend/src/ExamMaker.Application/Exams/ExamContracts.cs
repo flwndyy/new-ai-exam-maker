@@ -11,7 +11,8 @@ public sealed record ExamVersionInput(int DurationMinutes, IReadOnlyList<ExamIte
 public sealed record ExamReviewInput(DateTimeOffset? SubmittedAt, string? Note = null);
 public sealed record ExamQuery(int Page = 1, int PageSize = 20, Guid? SubjectId = null,
     int? Grade = null, bool Mine = false, bool? HasPublished = null);
-public sealed record ExamReviewQuery(int Page = 1, int PageSize = 20, Guid? SubjectId = null);
+/// <summary>Status is Submitted (default review queue) or Approved (admin-only publication queue).</summary>
+public sealed record ExamReviewQuery(int Page = 1, int PageSize = 20, Guid? SubjectId = null, string? Status = null);
 public sealed record ExamPage(int Page, int PageSize, int TotalItems, int TotalPages, IReadOnlyList<ExamView> Items);
 public record ExamView(Guid Id, string Title, Guid SubjectId, int Grade, Guid DepartmentId,
     QuestionUser CreatedBy, int LatestVersionNo, Guid? PublishedVersionId, Guid LatestVersionId, string LatestVersionStatus,

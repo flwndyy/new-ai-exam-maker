@@ -116,7 +116,8 @@ export function TodoSection({ role }: { role: Role }) {
   const client = useQueryClient();
   const isAuthor = role === "teacher" || role === "head";
   const isReviewer = role === "head" || role === "admin";
-  const query = { refetchOnMount: "always" } as const;
+  const isAdmin = role === "admin";
+  const query ={ refetchOnMount: "always" } as const;
 
   const rejectedQuestionsQuery = useQuery({
     ...query,
@@ -161,6 +162,15 @@ export function TodoSection({ role }: { role: Role }) {
     enabled: isReviewer,
     queryFn: async () =>
       unwrap(await api.GET("/review/exam-versions", { params: { query: { page: 1, pageSize: MAX_ROWS } } })),
+  });
+
+  // Approved versions leave the review queue; admins publish them from here (`status=Approved` is admin-only).
+  const publishExamsQuery = useQuery({
+    ...query,
+    queryKey: ["home", "publishExams"],
+    enabled: isAdmin,
+    queryFn: async () =>
+      unwrap(await api.GET("/review/exam-versions", { params: { query: { page: 1, pageSize: MAX_ROWS, status: "Approved" } } })),
   });
 
   const rejectedExamsQuery = useQuery({
@@ -291,6 +301,23 @@ export function TodoSection({ role }: { role: Role }) {
           title={vi.home.rejectedExamRow(item.examTitle, item.versionNo)}
           meta={vi.review.sentBy(item.createdBy.fullName, formatDateTime(item.submittedAt))}
           end={<StatusText tone={examVersionTone("Submitted")}>{vi.review.examStatuses.Submitted}</StatusText>}
+        />
+      )),
+    },
+    {
+      ...base(publishExamsQuery, isAdmin),
+      key: "publishExams",
+      title: vi.home.publishExams,
+      href: "/review/?tab=publish",
+      total: publishExamsQuery.data?.totalItems,
+      rows: (publishExamsQuery.data?.items ?? []).map((item) => (
+        <ListRow
+          key={item.id}
+          tone={examVersionTone("Approved")}
+          href={`/review/exam/?id=${item.id}`}
+          title={vi.home.rejectedExamRow(item.examTitle, item.versionNo)}
+          meta={item.reviewedBy ? vi.review.approvedBy(item.reviewedBy.fullName, formatDateTime(item.reviewedAt)) : undefined}
+          end={<StatusText tone={examVersionTone("Approved")}>{vi.review.examStatuses.Approved}</StatusText>}
         />
       )),
     },

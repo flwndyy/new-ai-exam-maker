@@ -199,6 +199,85 @@ describe("Review exam page", () => {
     await waitFor(() => expect(mocks.apiGet.mock.calls.length).toBeGreaterThan(getsBefore));
   });
 
+  // The admin's publication queue keeps data for 30 seconds, so every action that moves a version in or out of it
+  // must invalidate it; otherwise going back to the queue shows a version that is already published or archived.
+  describe("publication queue cache", () => {
+    const QUEUE_KEY = ["review", "publish", 1, ""];
+    type Case = { name: string; status: string; run: () => Promise<void>; call: string };
+    const cases: Case[] = [
+      {
+        name: "publish",
+        status: "Approved",
+        call: "/exam-versions/{vid}/publish",
+        run: async () => void fireEvent.click(await screen.findByRole("button", { name: messages.review.publish })),
+      },
+      {
+        name: "archive",
+        status: "Approved",
+        call: "/exam-versions/{vid}/archive",
+        run: async () => void fireEvent.click(await screen.findByRole("button", { name: messages.review.archive })),
+      },
+      {
+        name: "unpublish",
+        status: "Published",
+        call: "/exam-versions/{vid}/unpublish",
+        run: async () => void fireEvent.click(await screen.findByRole("button", { name: messages.review.unpublish })),
+      },
+      {
+        name: "approve",
+        status: "Submitted",
+        call: "/exam-versions/{vid}/approve",
+        run: async () => {
+          await waitFor(() => expect(btn(messages.review.approve)).not.toBeNull());
+          for (const checkbox of screen.getAllByRole("checkbox")) fireEvent.click(checkbox);
+          fireEvent.click(btn(messages.review.approve)!);
+        },
+      },
+    ];
+
+    it.each(cases)("refetches the queue after $name instead of serving the cached page", async ({ status, run, call }) => {
+      mocks.auth.me.role = "admin";
+      loadVersion(version(status));
+      mocks.apiPost.mockResolvedValue({ data: {}, error: undefined });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+      const fetchQueue = vi.fn().mockResolvedValue({ items: [] });
+      const readQueue = () => client.fetchQuery({ queryKey: QUEUE_KEY, queryFn: fetchQueue, staleTime: 30_000 });
+
+      await readQueue();
+      await readQueue();
+      expect(fetchQueue).toHaveBeenCalledTimes(1); // fresh within the 30 second window
+
+      render(
+        <QueryClientProvider client={client}>
+          <ReviewExamPage />
+        </QueryClientProvider>,
+      );
+      await run();
+      await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledWith(call, expect.anything()));
+      await waitFor(() => expect(client.getQueryState(QUEUE_KEY)?.isInvalidated).toBe(true));
+
+      await readQueue();
+      expect(fetchQueue).toHaveBeenCalledTimes(2);
+    });
+
+    it("also invalidates it when the server rejects the action", async () => {
+      mocks.auth.me.role = "admin";
+      loadVersion(version("Approved"));
+      mocks.apiPost.mockResolvedValue({ data: undefined, error: { code: "PublishedVersionExists", title: "Đã có bản xuất bản." } });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+      await client.fetchQuery({ queryKey: QUEUE_KEY, queryFn: async () => ({ items: [] }) });
+
+      render(
+        <QueryClientProvider client={client}>
+          <ReviewExamPage />
+        </QueryClientProvider>,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: messages.review.publish }));
+      await screen.findByText("Đã có bản xuất bản.");
+      await waitFor(() => expect(client.getQueryState(QUEUE_KEY)?.isInvalidated).toBe(true));
+    });
+  });
+
   describe("while an action is pending", () => {
     it("disables the board buttons", async () => {
       mocks.auth.me.role = "admin";

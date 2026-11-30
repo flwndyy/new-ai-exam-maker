@@ -178,6 +178,8 @@ function ReviewExamInner() {
       setErrorMsg(null);
       setFeedback(messageMap[action]);
       void queryClient.invalidateQueries({ queryKey: ["review", "exams"] });
+      // Approve adds a version to the publication queue; publish, unpublish and archive take it out or put it back.
+      void queryClient.invalidateQueries({ queryKey: ["review", "publish"] });
       void queryClient.invalidateQueries({ queryKey: ["exams"] });
       void queryClient.invalidateQueries({ queryKey: ["exam-versions"] });
       void queryClient.invalidateQueries({ queryKey: ["exam-version", vid] });
@@ -190,6 +192,7 @@ function ReviewExamInner() {
       void queryClient.invalidateQueries({ queryKey: ["exams"] });
       void queryClient.invalidateQueries({ queryKey: ["exam-versions"] });
       void queryClient.invalidateQueries({ queryKey: ["review", "exams"] });
+      void queryClient.invalidateQueries({ queryKey: ["review", "publish"] });
     },
   });
 

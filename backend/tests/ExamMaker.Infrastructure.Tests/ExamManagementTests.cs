@@ -345,6 +345,28 @@ public sealed class ExamManagementTests : IAsyncLifetime
     }
 
     [PostgresFact]
+    public async Task Approved_queue_lists_versions_awaiting_publish_for_admin_only()
+    {
+        await SeedAsync(); var q = await SourceAsync(); var exam = await CreateAsync(); var id = exam.Versions[0].Id;
+        await ComposeAsync(id, new ExamItemInput(q.Id, 1));
+        await ActAsync(owner, id, ExamAction.Submit);
+        await using var read = fixture.CreateContext();
+        var approvedQuery = new ExamReviewQuery(Status: "Approved");
+        // Still Submitted: not yet awaiting publication.
+        Assert.Empty((await Service(read).ReviewQueueAsync(admin, approvedQuery, default)).Items);
+        await ActAsync(head, id, ExamAction.Approve);
+        await using var after = fixture.CreateContext();
+        Assert.Empty((await Service(after).ReviewQueueAsync(admin, new(), default)).Items);
+        var queue = await Service(after).ReviewQueueAsync(admin, approvedQuery, default);
+        Assert.Equal((id, "Approved"), (Assert.Single(queue.Items).Id, queue.Items[0].Status));
+        Assert.Equal("Forbidden", (await Assert.ThrowsAsync<ExamException>(() => Service(after).ReviewQueueAsync(head, approvedQuery, default))).Code);
+        Assert.Equal("status", (await Assert.ThrowsAsync<ExamException>(() => Service(after).ReviewQueueAsync(admin, new(Status: "Published"), default))).Field);
+        await ActAsync(admin, id, ExamAction.Publish);
+        await using var published = fixture.CreateContext();
+        Assert.Empty((await Service(published).ReviewQueueAsync(admin, approvedQuery, default)).Items);
+    }
+
+    [PostgresFact]
     public async Task Clone_omits_archived_sources_and_preserves_frozen_originals()
     {
         await SeedAsync(); var q = await SourceAsync(); var exam = await CreateAsync(); var id = exam.Versions[0].Id;

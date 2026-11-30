@@ -16,10 +16,15 @@ public sealed class QuestionsController(IQuestionManagement questions, ICurrentU
     public Task<QuestionPage> List([FromQuery] QuestionQuery query, CancellationToken cancellationToken) =>
         questions.ListAsync(currentUser.User!.Id, query, cancellationToken);
 
-    /// <summary>Read a visible question; inaccessible identifiers are reported as not found.</summary>
+    /// <summary>
+    /// Read a visible question; inaccessible identifiers are reported as not found. Non-authors get the latest approved
+    /// revision by default; <c>view=current</c> reads the live row (review screens).
+    /// </summary>
     [HttpGet("{id:guid}")]
-    public Task<QuestionView> Get(Guid id, CancellationToken cancellationToken) =>
-        questions.GetAsync(currentUser.User!.Id, id, cancellationToken);
+    public Task<QuestionView> Get(Guid id, [FromQuery] string? view, CancellationToken cancellationToken) =>
+        view is null or "latestApproved" or "current"
+            ? questions.GetAsync(currentUser.User!.Id, id, cancellationToken, view == "current")
+            : throw QuestionRules.Invalid("view");
 
     /// <summary>Create a manual draft with its creator and department derived from trusted server data.</summary>
     [HttpPost]

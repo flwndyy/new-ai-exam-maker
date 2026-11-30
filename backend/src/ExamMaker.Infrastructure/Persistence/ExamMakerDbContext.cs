@@ -21,6 +21,8 @@ public class ExamMakerDbContext(DbContextOptions<ExamMakerDbContext> options) : 
 
     public DbSet<Question> Questions => Set<Question>();
 
+    public DbSet<QuestionApprovedRevision> QuestionApprovedRevisions => Set<QuestionApprovedRevision>();
+
     public DbSet<AiGenerationJob> AiGenerationJobs =>
         Set<AiGenerationJob>();
 

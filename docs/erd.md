@@ -11,7 +11,14 @@ erDiagram
     subjects ||--o{ questions : "có câu hỏi"
     topics ||--o{ questions : "phân loại"
     users ||--o{ questions : "tạo"
+    questions ||--o{ question_approved_revisions : "có bản đã duyệt"
+    users ||--o{ question_approved_revisions : "duyệt"
 ```
+
+`question_approved_revisions` giữ bản chụp nội dung của mỗi lần câu hỏi được duyệt
+(PK ghép `(question_id, revision)`). Khi tác giả sửa câu đã `Approved`, người khác
+trong tổ vẫn đọc được bản duyệt gần nhất từ bảng này (xem mục 4.2 "C1" trong `docs/context.md`).
+
 ## Đề thi, phiên bản và câu hỏi trong đề
 
 ```mermaid
@@ -91,6 +98,7 @@ trạng thái sau, ghi chú và thời điểm.
 | `subjects` | PK `id`; FK `department_id → departments.id` | `name` |
 | `topics` | PK `id`; FK `subject_id → subjects.id` | `grade`, `name`, `sort_order` |
 | `questions` | PK `id`; FK `department_id`, `subject_id`, `topic_id`, `ai_job_id`; `created_by` và `reviewed_by` trỏ đến `users.id` | `grade`, `type`, `difficulty`, `stem`, `payload`, `explanation`, `status`, `revision`, `source`, `ai_ordinal`, `ai_verification` và ghi chú, `ai_reviewed_by_author`, `submitted_at`, `reviewed_at`, `review_note`, thời điểm tạo/cập nhật |
+| `question_approved_revisions` | PK ghép `(question_id, revision)`; FK `question_id → questions.id`, `approved_by → users.id` (cả hai RESTRICT) | `subject_id`, `topic_id` (không FK, giá trị lúc duyệt), `grade`, `type`, `difficulty`, `stem`, `payload`, `explanation`, `approved_at` |
 | `question_sets` | PK `id`; FK `created_by → users.id` | `name` |
 | `question_set_items` | PK ghép `(question_set_id, question_id)`; cả hai cột là FK đến bộ câu hỏi và câu hỏi tương ứng | — |
 | `exams` | PK `id`; FK `subject_id`, `department_id`, `created_by → users.id` | `title`, `grade` |

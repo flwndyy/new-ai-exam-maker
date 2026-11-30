@@ -83,6 +83,9 @@ public sealed class ExamsHttpTests
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/v1/exam-versions/{version}/{action}", null)).StatusCode);
         app.Directory.User = AuthTestFactory.Teacher with { Role = "head" };
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/review/exam-versions")).StatusCode);
+        Assert.Null(app.Management.ReviewQuery!.Status);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/review/exam-versions?status=Approved&page=2")).StatusCode);
+        Assert.Equal(("Approved", 2), (app.Management.ReviewQuery!.Status, app.Management.ReviewQuery.Page));
         var token = DateTimeOffset.UtcNow;
         foreach (var action in new[] { "approve", "reject" })
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync($"/api/v1/exam-versions/{version}/{action}", new { submittedAt = token, note = "Reason" })).StatusCode);
@@ -245,7 +248,9 @@ public sealed class FakeExams : IExamManagement
     public Task<ExamVersionView> UpdateVersionAsync(Guid actor, Guid id, ExamVersionInput input, CancellationToken cancellationToken) => GetVersionAsync(actor, id, cancellationToken);
     public Task<ExamVersionView> TransitionAsync(Guid actor, Guid id, ExamAction action, ExamReviewInput? input, CancellationToken cancellationToken)
     { Review = input; return GetVersionAsync(actor, id, cancellationToken); }
-    public Task<ExamVersionPage> ReviewQueueAsync(Guid actor, ExamReviewQuery query, CancellationToken cancellationToken) => VersionsAsync(actor, Exam.Id, query.Page, query.PageSize, cancellationToken);
+    public ExamReviewQuery? ReviewQuery { get; private set; }
+    public Task<ExamVersionPage> ReviewQueueAsync(Guid actor, ExamReviewQuery query, CancellationToken cancellationToken)
+    { ReviewQuery = query; return VersionsAsync(actor, Exam.Id, query.Page, query.PageSize, cancellationToken); }
 
     private static readonly SheetHeader ExportHeader = new("Synthetic exam", "Synthetic subject", "Synthetic department", 10, 1, 45, 4);
     // All four types carry answer sentinels so HTTP tests prove the real projection, not a hand-built DTO.
